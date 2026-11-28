@@ -1,8 +1,12 @@
+import importlib.util
 import unittest
+
+if importlib.util.find_spec("evdev") is None:
+    raise unittest.SkipTest("evdev is only available on Linux")
 
 from evdev import InputEvent, ecodes
 
-from dbd_overlay.events import decode_event
+from dbd_overlay.inputs.evdev_events import decode_event
 
 
 def key_event(code, value):

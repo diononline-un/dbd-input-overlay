@@ -8,7 +8,7 @@ import time
 import evdev
 from evdev import InputDevice, ecodes
 
-from .events import decode_event
+from .evdev_events import decode_event
 
 
 def is_keyboard_caps(caps: dict) -> bool:

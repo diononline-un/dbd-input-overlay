@@ -7,6 +7,8 @@ from pathlib import Path
 
 from .position import ANCHORS
 
+INPUT_BACKENDS = ("auto", "evdev", "pynput")
+
 
 @dataclass
 class Config:
@@ -16,11 +18,13 @@ class Config:
     margin: int = 16
     panel_alpha: float = 0.28
     accent: str = "#c2414b"
-    font: str = "Sans"
+    # Empty means the system default sans-serif font.
+    font: str = ""
     show_numbers: bool = True
     show_mouse: bool = True
     mouse_device: str = ""
     keyboard_device: str = ""
+    input_backend: str = "auto"
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -60,6 +64,9 @@ def load_config(path: Path) -> Config:
         cfg.mouse_device = str(data["mouse_device"])
     if "keyboard_device" in data:
         cfg.keyboard_device = str(data["keyboard_device"])
+    if "input_backend" in data:
+        backend = str(data["input_backend"])
+        cfg.input_backend = backend if backend in INPUT_BACKENDS else "auto"
     return cfg
 
 
@@ -77,6 +84,7 @@ def save_config(path: Path, cfg: Config) -> None:
         f"show_mouse = {str(cfg.show_mouse).lower()}",
         f"mouse_device = {json.dumps(cfg.mouse_device)}",
         f"keyboard_device = {json.dumps(cfg.keyboard_device)}",
+        f"input_backend = {json.dumps(cfg.input_backend)}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")

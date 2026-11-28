@@ -1,8 +1,12 @@
+import importlib.util
 import unittest
+
+if importlib.util.find_spec("evdev") is None:
+    raise unittest.SkipTest("evdev is only available on Linux")
 
 from evdev import ecodes
 
-from dbd_overlay.devices import is_keyboard_caps, is_pointer_caps, is_virtual_name, pointer_score
+from dbd_overlay.inputs.evdev_devices import is_keyboard_caps, is_pointer_caps, is_virtual_name, pointer_score
 
 
 def caps(keys=(), rels=()):

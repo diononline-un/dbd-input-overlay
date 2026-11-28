@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dbd-input-overlay"
+version = "0.3.0"
+description = "Small transparent input overlay for Dead by Daylight on Windows, macOS and Linux"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6-Essentials>=6.5",
+    "evdev>=1.6; sys_platform == 'linux'",
+    "pynput>=1.7; sys_platform != 'linux'",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: X11 Applications :: Qt",
+    "Topic :: Games/Entertainment",
+]
+
+[project.optional-dependencies]
+# Linux X11 fallback when /dev/input is not readable.
+x11 = ["pynput>=1.7"]
+
+[project.scripts]
+dbd-input-overlay = "dbd_overlay.app:main"
+
+[tool.setuptools.packages.find]
+include = ["dbd_overlay*"]

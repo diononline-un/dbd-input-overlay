@@ -2,21 +2,31 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import fields
 
-import gi
+from PySide6.QtCore import QRegularExpression, Qt
+from PySide6.QtGui import QKeySequence, QRegularExpressionValidator, QScreen, QShortcut
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSlider,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Gdk", "4.0")
-gi.require_version("Gtk4LayerShell", "1.0")
+from .config import Config
+from .position import ANCHORS, anchor_origin
 
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
-from gi.repository import Gtk4LayerShell  # noqa: E402
-
-from .config import Config  # noqa: E402
-from .position import ANCHORS, anchor_origin  # noqa: E402
-
-WINDOW_WIDTH = 550
-WINDOW_HEIGHT = 800
+WINDOW_WIDTH = 460
+WINDOW_HEIGHT = 640
+ACTIVE_MONITOR = "Active monitor"
 
 SWATCHES = (
     "#c2414b",
@@ -45,267 +55,195 @@ ARROWS = {
 
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
+STYLE = """
+QLabel#title { font-size: 17px; font-weight: 700; }
+QLabel[class="section"] { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.62); margin-top: 6px; }
+QLabel[class="hint"] { font-size: 11px; color: rgba(255, 255, 255, 0.52); }
+QToolButton[class="anchor"] { min-width: 44px; min-height: 34px; font-size: 15px; }
+QToolButton[class="anchor"]:checked { background-color: rgba(194, 65, 75, 0.45); border: 1px solid rgba(194, 65, 75, 0.95); }
+QPushButton[class="swatch"] { min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px;
+    border-radius: 13px; border: 2px solid rgba(255, 255, 255, 0.18); padding: 0; }
+QPushButton[class="swatch"][selected="true"] { border-color: #ffffff; }
+"""
 
-class SettingsWindow:
+
+class _SliderRow(QWidget):
+    """Label + slider + value read-out on one row."""
+
+    def __init__(self, title: str, minimum: int, maximum: int, step: int, fmt: Callable[[int], str]) -> None:
+        super().__init__()
+        self._fmt = fmt
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        label = QLabel(title)
+        label.setMinimumWidth(110)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(minimum, maximum)
+        self.slider.setSingleStep(step)
+        self.slider.setPageStep(step * 4)
+        self.value_label = QLabel()
+        self.value_label.setMinimumWidth(40)
+        self.value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.slider.valueChanged.connect(self._update_label)
+        layout.addWidget(label)
+        layout.addWidget(self.slider, 1)
+        layout.addWidget(self.value_label)
+        self._update_label(self.slider.value())
+
+    def _update_label(self, value: int) -> None:
+        self.value_label.setText(self._fmt(value))
+
+
+class SettingsWindow(QWidget):
+    """Settings for monitor, position, size, color and visible parts.
+
+    Every change is written into ``config`` and reported via ``on_change``
+    with the name of the changed field.
+    """
+
     def __init__(
         self,
-        app: Gtk.Application,
         config: Config,
-        monitor: Gdk.Monitor | None,
+        monitor_names: list[str],
         on_change: Callable[[str], None],
         on_quit: Callable[[], None],
-        monitor_names: list[str],
     ) -> None:
-        self.app = app
+        super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
+        self.setObjectName("settings")
+        self.setWindowTitle("DBD Input Overlay")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(STYLE)
+        self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
+
         self.config = config
-        self.monitor = monitor
+        self.monitor_names = monitor_names
         self.on_change = on_change
         self.on_quit = on_quit
-        self.monitor_names = monitor_names
         self._updating = False
-        self._anchor_buttons: dict[str, Gtk.ToggleButton] = {}
-        self._swatch_buttons: list[tuple[str, Gtk.Button]] = []
+        self._anchor_buttons: dict[str, QToolButton] = {}
+        self._swatch_buttons: list[tuple[str, QPushButton]] = []
 
-        self.window = Gtk.Window(application=app)
-        self.window.add_css_class("dbd-settings")
-        self.window.set_title("DBD Input Overlay")
-        self.window.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
-        self.window.set_resizable(False)
-        self.window.set_decorated(False)
-        self.window.set_can_focus(True)
-        self.window.set_hide_on_close(True)
-        self.window.connect("close-request", self._on_close_request)
-        keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key_pressed)
-        self.window.add_controller(keys)
+        self._build()
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.hide)
+        self.load_controls()
 
-        self._install_css()
-        self.window.set_child(self._build_content())
-        self._init_layer_shell()
-        self._load_controls()
+    # -- layout ----------------------------------------------------------
 
-    def present(self) -> None:
-        Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
-        self.window.present()
-        GLib.idle_add(self._focus_first)
-
-    def _focus_first(self) -> bool:
-        self.monitor_dropdown.grab_focus()
-        return GLib.SOURCE_REMOVE
-
-    def hide(self) -> None:
-        Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.NONE)
-        self.window.hide()
-
-    def _on_close_request(self, window: Gtk.Window) -> bool:
-        self.hide()
-        return True
-
-    def _on_key_pressed(
-        self,
-        controller: Gtk.EventControllerKey,
-        keyval: int,
-        keycode: int,
-        state: Gdk.ModifierType,
-    ) -> bool:
-        if keyval == Gdk.KEY_Escape:
-            self.hide()
-            return True
-        return False
-
-    def _install_css(self) -> None:
-        display = Gdk.Display.get_default()
-        if display is None:
-            return
-        swatch_rules = "\n".join(
-            f"button.swatch-{index} {{ background-color: {color}; }}"
-            for index, color in enumerate(SWATCHES)
-        )
-        css = (
-            "window.dbd-settings {"
-            " background-color: rgba(18, 20, 26, 0.98);"
-            " border-radius: 14px;"
-            " border: 1px solid rgba(255, 255, 255, 0.14);"
-            "}"
-            ".dbd-title { font-size: 17px; font-weight: 700; }"
-            ".dbd-section { font-size: 11px; font-weight: 700; opacity: 0.62; margin-top: 4px; }"
-            ".dbd-hint { font-size: 11px; opacity: 0.52; }"
-            "button.swatch { min-width: 26px; min-height: 26px; border-radius: 13px;"
-            " padding: 0; border: 2px solid rgba(255, 255, 255, 0.18); }"
-            "button.swatch.selected { border-color: #ffffff; }"
-            "button.anchor { min-width: 44px; min-height: 34px; }"
-            "button.anchor:checked {"
-            " background-color: rgba(194, 65, 75, 0.45);"
-            " border-color: rgba(194, 65, 75, 0.95);"
-            "}"
-            "scale slider { min-width: 18px; min-height: 18px; }"
-            f"\n{swatch_rules}"
-        )
-        provider = Gtk.CssProvider()
-        provider.load_from_data(css.encode("utf-8"))
-        Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
-
-    def _build_content(self) -> Gtk.Widget:
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        outer.set_margin_top(18)
-        outer.set_margin_bottom(18)
-        outer.set_margin_start(20)
-        outer.set_margin_end(20)
-
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        title = Gtk.Label(label="DBD Input Overlay", xalign=0)
-        title.add_css_class("dbd-title")
-        title.set_hexpand(True)
-        header.append(title)
-        close = Gtk.Button(label="×")
-        close.add_css_class("flat")
-        close.set_can_focus(False)
-        close.set_tooltip_text("Einstellungen schließen")
-        close.connect("clicked", lambda _button: self.hide())
-        header.append(close)
-        outer.append(header)
-
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_vexpand(True)
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        scroll.set_child(content)
-        outer.append(scroll)
-
-        content.append(self._section("Monitor"))
-        monitor_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.monitor_dropdown = Gtk.DropDown.new_from_strings(self._monitor_labels())
-        self.monitor_dropdown.connect("notify::selected", self._on_monitor_changed)
-        monitor_box.append(self.monitor_dropdown)
-        hint = Gtk.Label(
-            label="„Aktiver Monitor“ folgt dem Monitor mit dem aktiven Fenster.",
-            xalign=0,
-        )
-        hint.add_css_class("dbd-hint")
-        hint.set_wrap(True)
-        monitor_box.append(hint)
-        content.append(monitor_box)
-
-        content.append(self._section("Position"))
-        grid = Gtk.Grid(row_spacing=6, column_spacing=6, halign=Gtk.Align.CENTER)
-        active_button = None
-        for index, anchor in enumerate(ANCHORS):
-            button = Gtk.ToggleButton(label=ARROWS[anchor])
-            button.add_css_class("anchor")
-            button.set_tooltip_text(anchor.replace("-", " "))
-            if active_button is None:
-                active_button = button
-            else:
-                button.set_group(active_button)
-            button.connect("toggled", self._on_anchor_toggled, anchor)
-            grid.attach(button, index % 3, index // 3, 1, 1)
-            self._anchor_buttons[anchor] = button
-        content.append(grid)
-
-        margin_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        margin_label = Gtk.Label(label="Randabstand", xalign=0)
-        margin_label.set_hexpand(True)
-        self.margin_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 80, 1)
-        self.margin_scale.set_draw_value(True)
-        self.margin_scale.set_value_pos(Gtk.PositionType.RIGHT)
-        self.margin_scale.set_digits(0)
-        self.margin_scale.set_hexpand(True)
-        self.margin_scale.connect("value-changed", self._on_margin_changed)
-        margin_box.append(margin_label)
-        margin_box.append(self.margin_scale)
-        content.append(margin_box)
-
-        content.append(self._section("Größe"))
-        self.scale_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.6, 2.0, 0.05)
-        self.scale_scale.set_draw_value(True)
-        self.scale_scale.set_value_pos(Gtk.PositionType.RIGHT)
-        self.scale_scale.set_digits(2)
-        self.scale_scale.set_hexpand(True)
-        self.scale_scale.connect("value-changed", self._on_scale_changed)
-        content.append(self.scale_scale)
-
-        content.append(self._section("Farbe"))
-        swatch_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        for index, color in enumerate(SWATCHES):
-            button = Gtk.Button()
-            button.add_css_class("swatch")
-            button.add_css_class(f"swatch-{index}")
-            button.set_tooltip_text(color)
-            button.connect("clicked", self._on_swatch_clicked, color)
-            swatch_box.append(button)
-            self._swatch_buttons.append((color, button))
-        content.append(swatch_box)
-
-        hex_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        hex_label = Gtk.Label(label="Hex", xalign=0)
-        hex_label.set_hexpand(True)
-        self.hex_entry = Gtk.Entry()
-        self.hex_entry.set_max_length(7)
-        self.hex_entry.set_width_chars(9)
-        self.hex_entry.set_placeholder_text("#c2414b")
-        self.hex_entry.connect("changed", self._on_hex_changed)
-        hex_box.append(hex_label)
-        hex_box.append(self.hex_entry)
-        content.append(hex_box)
-
-        alpha_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        alpha_label = Gtk.Label(label="Panel-Deckkraft", xalign=0)
-        alpha_label.set_hexpand(True)
-        self.alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
-        self.alpha_scale.set_draw_value(True)
-        self.alpha_scale.set_value_pos(Gtk.PositionType.RIGHT)
-        self.alpha_scale.set_digits(0)
-        self.alpha_scale.set_hexpand(True)
-        self.alpha_scale.connect("value-changed", self._on_alpha_changed)
-        alpha_box.append(alpha_label)
-        alpha_box.append(self.alpha_scale)
-        content.append(alpha_box)
-
-        content.append(self._section("Anzeige"))
-        content.append(self._switch_row("Zahlenreihe 1-5", "numbers"))
-        content.append(self._switch_row("Mauscluster", "mouse"))
-
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.status = Gtk.Label(label="Änderungen werden automatisch gespeichert.", xalign=0)
-        self.status.add_css_class("dbd-hint")
-        self.status.set_hexpand(True)
-        footer.append(self.status)
-        reset = Gtk.Button(label="Zurücksetzen")
-        reset.connect("clicked", lambda _button: self._reset())
-        footer.append(reset)
-        quit_button = Gtk.Button(label="Beenden")
-        quit_button.connect("clicked", lambda _button: self.on_quit())
-        footer.append(quit_button)
-        close_button = Gtk.Button(label="Schließen")
-        close_button.connect("clicked", lambda _button: self.hide())
-        footer.append(close_button)
-        outer.append(footer)
-
-        return outer
-
-    def _section(self, title: str) -> Gtk.Label:
-        label = Gtk.Label(label=title, xalign=0)
-        label.add_css_class("dbd-section")
+    @staticmethod
+    def _section(title: str) -> QLabel:
+        label = QLabel(title)
+        label.setProperty("class", "section")
         return label
 
-    def _switch_row(self, title: str, field: str) -> Gtk.Box:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        label = Gtk.Label(label=title, xalign=0)
-        label.set_hexpand(True)
-        switch = Gtk.Switch()
-        switch.connect("notify::active", self._on_switch_changed, field, switch)
-        row.append(label)
-        row.append(switch)
-        if field == "numbers":
-            self.numbers_switch = switch
-        else:
-            self.mouse_switch = switch
-        return row
+    def _build(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(8)
+
+        title = QLabel("DBD Input Overlay")
+        title.setObjectName("title")
+        outer.addWidget(title)
+
+        outer.addWidget(self._section("Monitor"))
+        self.monitor_combo = QComboBox()
+        self.monitor_combo.addItems(self._monitor_labels())
+        self.monitor_combo.currentIndexChanged.connect(self._on_monitor_changed)
+        outer.addWidget(self.monitor_combo)
+        hint = QLabel(f"“{ACTIVE_MONITOR}” follows the monitor with the active window or the mouse pointer.")
+        hint.setProperty("class", "hint")
+        hint.setWordWrap(True)
+        outer.addWidget(hint)
+
+        outer.addWidget(self._section("Position"))
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        self._anchor_group = QButtonGroup(self)
+        self._anchor_group.setExclusive(True)
+        for index, anchor in enumerate(ANCHORS):
+            button = QToolButton()
+            button.setText(ARROWS[anchor])
+            button.setProperty("class", "anchor")
+            button.setCheckable(True)
+            button.setToolTip(anchor.replace("-", " "))
+            button.toggled.connect(lambda checked, a=anchor: self._on_anchor_toggled(a, checked))
+            self._anchor_group.addButton(button)
+            grid.addWidget(button, index // 3, index % 3)
+            self._anchor_buttons[anchor] = button
+        grid_box = QHBoxLayout()
+        grid_box.addStretch(1)
+        grid_box.addLayout(grid)
+        grid_box.addStretch(1)
+        outer.addLayout(grid_box)
+
+        self.margin_row = _SliderRow("Edge margin", 0, 80, 1, lambda v: f"{v} px")
+        self.margin_row.slider.valueChanged.connect(self._on_margin_changed)
+        outer.addWidget(self.margin_row)
+
+        outer.addWidget(self._section("Size"))
+        self.scale_row = _SliderRow("Scale", 60, 200, 5, lambda v: f"{v / 100:.2f}")
+        self.scale_row.slider.valueChanged.connect(self._on_scale_changed)
+        outer.addWidget(self.scale_row)
+
+        outer.addWidget(self._section("Color"))
+        swatches = QHBoxLayout()
+        swatches.setSpacing(6)
+        for color in SWATCHES:
+            button = QPushButton()
+            button.setProperty("class", "swatch")
+            button.setStyleSheet(f"background-color: {color};")
+            button.setToolTip(color)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, c=color: self._on_swatch_clicked(c))
+            swatches.addWidget(button)
+            self._swatch_buttons.append((color, button))
+        swatches.addStretch(1)
+        outer.addLayout(swatches)
+
+        hex_row = QHBoxLayout()
+        hex_label = QLabel("Hex")
+        hex_label.setMinimumWidth(110)
+        self.hex_entry = QLineEdit()
+        self.hex_entry.setMaxLength(7)
+        self.hex_entry.setFixedWidth(90)
+        self.hex_entry.setPlaceholderText("#c2414b")
+        self.hex_entry.setValidator(QRegularExpressionValidator(QRegularExpression(r"#?[0-9a-fA-F]{0,6}")))
+        self.hex_entry.textChanged.connect(self._on_hex_changed)
+        hex_row.addWidget(hex_label)
+        hex_row.addWidget(self.hex_entry)
+        hex_row.addStretch(1)
+        outer.addLayout(hex_row)
+
+        self.alpha_row = _SliderRow("Panel opacity", 0, 100, 1, lambda v: f"{v} %")
+        self.alpha_row.slider.valueChanged.connect(self._on_alpha_changed)
+        outer.addWidget(self.alpha_row)
+
+        outer.addWidget(self._section("Display"))
+        self.numbers_check = QCheckBox("Number row 1-5")
+        self.numbers_check.toggled.connect(lambda value: self._on_toggle("show_numbers", value))
+        outer.addWidget(self.numbers_check)
+        self.mouse_check = QCheckBox("Mouse cluster")
+        self.mouse_check.toggled.connect(lambda value: self._on_toggle("show_mouse", value))
+        outer.addWidget(self.mouse_check)
+
+        outer.addStretch(1)
+
+        footer = QHBoxLayout()
+        self.status = QLabel("Changes are saved automatically.")
+        self.status.setProperty("class", "hint")
+        footer.addWidget(self.status, 1)
+        reset = QPushButton("Reset")
+        reset.clicked.connect(self.reset)
+        footer.addWidget(reset)
+        quit_button = QPushButton("Quit")
+        quit_button.clicked.connect(lambda: self.on_quit())
+        footer.addWidget(quit_button)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.hide)
+        footer.addWidget(close_button)
+        outer.addLayout(footer)
 
     def _monitor_labels(self) -> list[str]:
-        labels = ["Aktiver Monitor"]
+        labels = [ACTIVE_MONITOR]
         for name in self.monitor_names:
             if name not in labels:
                 labels.append(name)
@@ -313,107 +251,107 @@ class SettingsWindow:
             labels.append(self.config.output)
         return labels
 
-    def _init_layer_shell(self) -> None:
-        Gtk4LayerShell.init_for_window(self.window)
-        Gtk4LayerShell.set_namespace(self.window, "dbd-input-overlay-settings")
-        Gtk4LayerShell.set_layer(self.window, Gtk4LayerShell.Layer.OVERLAY)
-        Gtk4LayerShell.set_anchor(self.window, Gtk4LayerShell.Edge.TOP, True)
-        Gtk4LayerShell.set_anchor(self.window, Gtk4LayerShell.Edge.LEFT, True)
-        Gtk4LayerShell.set_exclusive_zone(self.window, -1)
-        Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.ON_DEMAND)
-        if self.monitor is not None:
-            Gtk4LayerShell.set_monitor(self.window, self.monitor)
-            geometry = self.monitor.get_geometry()
-            x, y = anchor_origin(
-                "center",
-                geometry.width,
-                geometry.height,
-                WINDOW_WIDTH,
-                WINDOW_HEIGHT,
-                0,
-            )
-            Gtk4LayerShell.set_margin(self.window, Gtk4LayerShell.Edge.LEFT, x)
-            Gtk4LayerShell.set_margin(self.window, Gtk4LayerShell.Edge.TOP, y)
+    # -- public ----------------------------------------------------------
 
-    def _load_controls(self) -> None:
+    def show_on(self, screen: QScreen | None) -> None:
+        if screen is not None:
+            geometry = screen.availableGeometry()
+            x, y = anchor_origin("center", geometry.width(), geometry.height(), self.width(), self.height(), 0)
+            self.move(geometry.x() + x, geometry.y() + y)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def load_controls(self) -> None:
         self._updating = True
         try:
             labels = self._monitor_labels()
-            selected = 0 if not self.config.output else labels.index(self.config.output)
-            self.monitor_dropdown.set_selected(selected)
+            if self.monitor_combo.count() != len(labels):
+                self.monitor_combo.clear()
+                self.monitor_combo.addItems(labels)
+            index = labels.index(self.config.output) if self.config.output in labels else 0
+            self.monitor_combo.setCurrentIndex(index)
 
             for anchor, button in self._anchor_buttons.items():
-                button.set_active(anchor == self.config.anchor)
+                button.setChecked(anchor == self.config.anchor)
 
-            self.margin_scale.set_value(self.config.margin)
-            self.scale_scale.set_value(self.config.scale)
-            self.alpha_scale.set_value(round(self.config.panel_alpha * 100))
-            self.numbers_switch.set_active(self.config.show_numbers)
-            self.mouse_switch.set_active(self.config.show_mouse)
-            self.hex_entry.set_text(self.config.accent)
+            self.margin_row.slider.setValue(self.config.margin)
+            self.scale_row.slider.setValue(int(round(self.config.scale * 100)))
+            self.alpha_row.slider.setValue(int(round(self.config.panel_alpha * 100)))
+            self.numbers_check.setChecked(self.config.show_numbers)
+            self.mouse_check.setChecked(self.config.show_mouse)
+            self.hex_entry.setText(self.config.accent)
             self._select_swatch(self.config.accent)
         finally:
             self._updating = False
 
-    def _on_monitor_changed(self, dropdown: Gtk.DropDown, _param) -> None:
+    def reset(self) -> None:
+        defaults = Config()
+        for field in fields(Config):
+            setattr(self.config, field.name, getattr(defaults, field.name))
+        self.load_controls()
+        self.on_change("reset")
+
+    # -- handlers --------------------------------------------------------
+
+    def _on_monitor_changed(self, index: int) -> None:
         if self._updating:
             return
-        selected = dropdown.get_selected()
         labels = self._monitor_labels()
-        if selected < 0 or selected >= len(labels):
+        if index < 0 or index >= len(labels):
             return
-        self.config.output = "" if selected == 0 else labels[selected]
+        self.config.output = "" if index == 0 else labels[index]
         self.on_change("output")
 
-    def _on_anchor_toggled(self, button: Gtk.ToggleButton, anchor: str) -> None:
-        if self._updating or not button.get_active():
+    def _on_anchor_toggled(self, anchor: str, checked: bool) -> None:
+        if self._updating or not checked:
             return
         self.config.anchor = anchor
         self.on_change("anchor")
 
-    def _on_margin_changed(self, scale: Gtk.Scale) -> None:
+    def _on_margin_changed(self, value: int) -> None:
         if self._updating:
             return
-        self.config.margin = int(round(scale.get_value()))
+        self.config.margin = int(value)
         self.on_change("margin")
 
-    def _on_scale_changed(self, scale: Gtk.Scale) -> None:
+    def _on_scale_changed(self, value: int) -> None:
         if self._updating:
             return
-        self.config.scale = round(scale.get_value(), 2)
+        self.config.scale = round(value / 100.0, 2)
         self.on_change("scale")
 
-    def _on_alpha_changed(self, scale: Gtk.Scale) -> None:
+    def _on_alpha_changed(self, value: int) -> None:
         if self._updating:
             return
-        self.config.panel_alpha = round(scale.get_value() / 100.0, 2)
+        self.config.panel_alpha = round(value / 100.0, 2)
         self.on_change("panel_alpha")
 
-    def _on_switch_changed(self, switch: Gtk.Switch, _param, field: str, widget: Gtk.Switch) -> None:
+    def _on_toggle(self, field: str, value: bool) -> None:
         if self._updating:
             return
-        setattr(self.config, field, widget.get_active())
+        setattr(self.config, field, bool(value))
         self.on_change(field)
 
-    def _on_swatch_clicked(self, _button: Gtk.Button, color: str) -> None:
+    def _on_swatch_clicked(self, color: str) -> None:
         if self._updating:
             return
         self.config.accent = color
         self._updating = True
         try:
-            self.hex_entry.set_text(color)
+            self.hex_entry.setText(color)
             self._select_swatch(color)
         finally:
             self._updating = False
         self.on_change("accent")
 
-    def _on_hex_changed(self, entry: Gtk.Entry) -> None:
+    def _on_hex_changed(self, text: str) -> None:
         if self._updating:
             return
-        value = entry.get_text().strip()
-        if not HEX_RE.fullmatch(value):
-            return
-        if value.lower() == self.config.accent.lower():
+        value = text.strip()
+        if not value.startswith("#"):
+            value = "#" + value
+        if not HEX_RE.fullmatch(value) or value.lower() == self.config.accent.lower():
             return
         self.config.accent = value
         self._select_swatch(value)
@@ -421,26 +359,6 @@ class SettingsWindow:
 
     def _select_swatch(self, color: str) -> None:
         for swatch, button in self._swatch_buttons:
-            if swatch.lower() == color.lower():
-                button.add_css_class("selected")
-            else:
-                button.remove_css_class("selected")
-
-    def _reset(self) -> None:
-        defaults = Config()
-        for field in (
-            "output",
-            "anchor",
-            "scale",
-            "margin",
-            "panel_alpha",
-            "accent",
-            "font",
-            "show_numbers",
-            "show_mouse",
-            "mouse_device",
-            "keyboard_device",
-        ):
-            setattr(self.config, field, getattr(defaults, field))
-        self._load_controls()
-        self.on_change("reset")
+            button.setProperty("selected", "true" if swatch.lower() == color.lower() else "false")
+            button.style().unpolish(button)
+            button.style().polish(button)

@@ -1,25 +1,31 @@
-# Monitor connector, see `kscreen-doctor -o`
-output = "DP-1"
+# Monitor name, see `dbd-input-overlay --list-monitors`.
+# Empty = the active monitor.
+output = ""
 
 # top-left, top-center, top-right, center-left, center,
 # center-right, bottom-left, bottom-center, bottom-right
 anchor = "top-right"
 
-# 1.0 gives a 234 x 119 px window at 1440p
+# 1.0 gives a 234 x 119 px overlay (logical pixels)
 scale = 1.0
 
-# Distance from the top-right screen corner in pixels
+# Distance from the anchored screen edge in pixels
 margin = 16
 
 # 0.0 = only keycaps, 1.0 = solid card
 panel_alpha = 0.28
 
 accent = "#c2414b"
-font = "Sans"
+
+# Font family for the key labels. Empty = system sans-serif font.
+font = ""
 
 show_numbers = true
 show_mouse = true
 
-# Optional device filters, matched against the evdev device name
+# auto, evdev (Linux) or pynput (Windows, macOS, Linux X11)
+input_backend = "auto"
+
+# evdev only: device filters, matched against the device name
 # keyboard_device = "Keychron"
-# mouse_device = "YJX"
+# mouse_device = "Logitech"
