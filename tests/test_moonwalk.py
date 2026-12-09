@@ -36,6 +36,8 @@ class MoonwalkTests(unittest.TestCase):
         self.scheduler = Scheduler()
         self.macro = Moonwalk(
             self.state,
+            mode="hold",
+            suppress_w=True,
             overlap_ms=40,
             sink=self.out,
             schedule=self.scheduler,
@@ -149,6 +151,59 @@ class MoonwalkTests(unittest.TestCase):
         self.assertFalse(self.state.is_active("A"))
 
 
+class EnterModeTests(unittest.TestCase):
+    """Default: Eindreher, dann A/D-Wechsel, W und Shift bleiben unangetastet."""
+
+    def setUp(self):
+        self.state = OverlayState()
+        self.out = Recorder()
+        self.macro = Moonwalk(self.state, pulse_ms=20, gap_ms=2, overlap_ms=20, jitter=0.0, sink=self.out)
+        self.out.events.clear()
+
+    def tearDown(self):
+        self.macro.close()
+
+    def engage(self, run=0.15):
+        self.state.press_key("W")
+        self.state.press_key("SHIFT_L")
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        time.sleep(run)
+        self.running = list(self.out.events)
+        self.state.release_button("M5")
+        self.macro.tick()
+
+    def test_turn_first_then_alternate(self):
+        self.engage()
+        codes = [code for code, _ in self.running]
+        self.assertEqual(codes[:4], [ecodes.KEY_D, ecodes.KEY_A, ecodes.KEY_A, ecodes.KEY_D], codes[:4])
+        self.assertEqual([value for _, value in self.running[:4]], [1, 1, 0, 0], self.running[:4])
+        later = [code for code, _ in self.running[4:]]
+        self.assertIn(ecodes.KEY_A, later)
+        self.assertIn(ecodes.KEY_D, later)
+
+    def test_never_touches_w_or_shift(self):
+        self.engage()
+        codes = {code for code, _ in self.out.events}
+        self.assertNotIn(ecodes.KEY_W, codes)
+        self.assertNotIn(ecodes.KEY_LEFTSHIFT, codes)
+
+    def test_release_stops_everything(self):
+        self.engage()
+        pressed = set()
+        for code, value in self.out.events:
+            pressed.add(code) if value else pressed.discard(code)
+        self.assertEqual(pressed, set())
+
+    def test_nothing_without_w(self):
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        time.sleep(0.03)
+        self.assertEqual(self.out.events, [])
+
+
 class SpamModeTests(unittest.TestCase):
     def setUp(self):
         self.state = OverlayState()
@@ -156,6 +211,7 @@ class SpamModeTests(unittest.TestCase):
         self.macro = Moonwalk(
             self.state,
             mode="spam",
+            suppress_w=True,
             pulse_ms=20,
             gap_ms=2,
             jitter=0.0,

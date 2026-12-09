@@ -31,6 +31,7 @@ show_mouse = true
 # moonwalk_tap = "a"
 # moonwalk_overlap_ms = 35
 # moonwalk_jitter = 0.2
-# moonwalk_mode = "hold"   # hold = Eindrehen + Strafe halten, spam = A/D abwechseln
+# moonwalk_mode = "enter"  # enter = Eindreher + A/D abwechseln, spam = nur Wechsel, hold = Strafe halten
 # moonwalk_pulse_ms = 100  # nur spam: Tastendauer
-# moonwalk_gap_ms = 10     # nur spam: Pause zwischen den Tasten
+# moonwalk_gap_ms = 10     # nur spam/enter: Pause zwischen den Tasten
+# moonwalk_suppress_w = false  # W waehrend des Makros aus dem Spiel nehmen

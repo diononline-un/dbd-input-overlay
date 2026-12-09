@@ -12,6 +12,11 @@ Zwei Modi:
 Combo liegt, wechseln sich A und D staendig ab (Default 100 ms je Taste, 10 ms
 Pause dazwischen, wie Razer-Synapse- und AHK-Versionen es machen).
 
+``enter`` (Default) - beides: erst der Eindreher (A und D kurz zusammen), dann
+der A/D-Wechsel, solange die Combo liegt. W und Shift bleiben unberuehrt, die
+haelt der Spieler selbst; das Makro fasst W nur an, wenn ``suppress_w`` gesetzt
+ist.
+
 Alle Dauern streuen zufaellig (Default +-20 %, uniform), damit sich die
 Bewegung nicht wie ein Metronom anhoert.
 
@@ -64,9 +69,9 @@ class Moonwalk:
         hold: str = "d",
         tap: str = "a",
         overlap_ms: int = 35,
-        suppress_w: bool = True,
+        suppress_w: bool = False,
         jitter: float = 0.2,
-        mode: str = "hold",
+        mode: str = "enter",
         pulse_ms: int = 100,
         gap_ms: int = 10,
         sink=None,
@@ -75,8 +80,8 @@ class Moonwalk:
     ) -> None:
         if hold == tap:
             raise ValueError("hold and tap must differ")
-        if mode not in ("hold", "spam"):
-            raise ValueError("mode must be 'hold' or 'spam'")
+        if mode not in ("hold", "spam", "enter"):
+            raise ValueError("mode must be 'hold', 'spam' or 'enter'")
         self.mode = mode
         self.pulse = max(10, pulse_ms) / 1000.0
         self.gap = max(0, gap_ms) / 1000.0
@@ -152,9 +157,10 @@ class Moonwalk:
         if self.w_hidden:
             self._w_hide()
             self.w_asserted = False
-        if self.mode == "spam":
+        if self.mode != "hold":
             self._stop_event = threading.Event()
-            self._thread = threading.Thread(target=self._spam_loop, name="moonwalk-spam", daemon=True)
+            target = self._enter_loop if self.mode == "enter" else self._spam_loop
+            self._thread = threading.Thread(target=target, name="moonwalk-spam", daemon=True)
             self._thread.start()
             return
         self._write(self.hold_code, 1)
@@ -170,6 +176,29 @@ class Moonwalk:
         self.tap_active = False
         self._write(self.tap_code, 0)
         self._mirror(self.tap_name, False)
+
+    def _turn(self) -> None:
+        """A und D kurz gleichzeitig: der harte Richtungswechsel am Anfang."""
+        self._write(self.hold_code, 1)
+        self._mirror(self.hold_name, True)
+        self._write(self.tap_code, 1)
+        self._mirror(self.tap_name, True)
+        if self._stop_event.wait(self._spread(self.overlap)):
+            return
+        self._write(self.tap_code, 0)
+        self._mirror(self.tap_name, False)
+
+    def _enter_loop(self) -> None:
+        """Erst Eindreher, dann A/D-Wechsel bis stop()."""
+        stop = self._stop_event
+        self._turn()
+        if stop.is_set():
+            return
+        if stop.wait(self._spread(self.gap)):
+            return
+        self._write(self.hold_code, 0)
+        self._mirror(self.hold_name, False)
+        self._spam_loop()
 
     def _spam_loop(self) -> None:
         """A und D abwechseln, bis stop() das Event setzt."""
@@ -187,7 +216,7 @@ class Moonwalk:
 
     def stop(self) -> None:
         self.started = False
-        if self.mode == "spam":
+        if self.mode != "hold":
             if self._stop_event is not None:
                 self._stop_event.set()
             if self._thread is not None:

@@ -2,11 +2,12 @@
 
 ## 2026-12-09 — Moonwalk-Makro (M4+M5)
 - Neues Modul `dbd_overlay/moonwalk.py`: hält man M4+M5 bei gehaltenem W, gibt es ein W-Release, einen kurzen A+D-Impuls und danach gehaltenes D; beim Loslassen geht D hoch und W wieder runter
-- Zwei Modi: `hold` (Eindreher + gehaltene Strafe) und `spam` (A/D abwechselnd, Default 100 ms je Taste, 10 ms Pause), schaltbar über `--moonwalk-mode`
+- Drei Modi: `enter` (Default: Eindreher, dann A/D abwechselnd), `spam` (nur Wechsel) und `hold` (Eindreher + gehaltene Strafe), schaltbar über `--moonwalk-mode`
+- `W` und `Shift` bleiben per Default unberührt; Ausblenden von `W` nur noch opt-in über `--suppress-w` / `moonwalk_suppress_w`
 - Dauern streuen uniform mit ±20 % (`moonwalk_overlap_ms`, `moonwalk_pulse_ms`, `moonwalk_gap_ms`, `moonwalk_jitter`), damit sich Wiederholungen nicht gleichen
 - Injection über ydotoold statt eigenem uinput: direkte Userspace-uinput-Writes kamen auf diesem Kernel nicht beim Spiel an
 - CLI `--moonwalk`, `--moonwalk-hold/-tap/-overlap/-jitter`, `--no-w-suppress`; Config-Keys und Start-Aufräumen hängender W/A/D
-- 16 neue Tests (59 gesamt), beide Modi end-to-end über ydotoold verifiziert; Puls 29–40 ms (Soll 35) bzw. 94–111 ms (Soll 100)
+- 20 neue Tests (63 gesamt), alle Modi end-to-end über ydotoold verifiziert; Turn 29–40 ms (Soll 35), Spam-Pulse 81–118 ms (Soll 100)
 - Offen: Test im echten Offline-Lauf, Schalter im Einstellungsfenster
 
 ## 2026-10-19 — Einstellungs-GUI und Beenden-X

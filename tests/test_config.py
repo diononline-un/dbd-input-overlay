@@ -57,6 +57,8 @@ class ConfigTests(unittest.TestCase):
                 moonwalk_tap="d",
                 moonwalk_overlap_ms=45,
                 moonwalk_jitter=0.3,
+                moonwalk_mode="spam",
+                moonwalk_suppress_w=True,
             )
             save_config(path, cfg)
             loaded = load_config(path)
@@ -67,18 +69,22 @@ class ConfigTests(unittest.TestCase):
                     loaded.moonwalk_tap,
                     loaded.moonwalk_overlap_ms,
                     loaded.moonwalk_jitter,
+                    loaded.moonwalk_mode,
+                    loaded.moonwalk_suppress_w,
                 ),
-                (True, "a", "d", 45, 0.3),
+                (True, "a", "d", 45, 0.3, "spam", True),
             )
 
             path.write_text(
-                'moonwalk_hold = "x"\nmoonwalk_overlap_ms = 5000\nmoonwalk_jitter = 5.0\n',
+                'moonwalk_hold = "x"\nmoonwalk_overlap_ms = 5000\nmoonwalk_jitter = 5.0\n'
+                'moonwalk_mode = "dance"\n',
                 encoding="utf-8",
             )
             clamped = load_config(path)
             self.assertEqual(clamped.moonwalk_hold, "d")
             self.assertEqual(clamped.moonwalk_overlap_ms, 400)
             self.assertEqual(clamped.moonwalk_jitter, 0.9)
+            self.assertEqual(clamped.moonwalk_mode, "enter")
 
     def test_invalid_anchor_falls_back_to_top_right(self):
         with tempfile.TemporaryDirectory() as tmp:

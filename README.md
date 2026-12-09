@@ -19,7 +19,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Klick-durchlässig bis auf das kleine X zum Beenden
 - Kein Fokusklau, kein Tray
 - Demo-Modus ohne Spiel
-- Optionales Moonwalk-Makro: M4+M5 halten, während W liegt
+- Optionales Moonwalk-Makro: M4+M5 halten, während W liegt (Eindreher + A/D-Wechsel)
 - Kein Root, kein Spiel-Hook
 
 ## Voraussetzungen
@@ -148,54 +148,48 @@ Die mittlere Maustaste wird als Rad-Klick im Mauscluster angezeigt.
 
 ## Moonwalk-Makro (optional)
 
-Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config. Zwei Modi, umschaltbar über `--moonwalk-mode`:
+Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config. Drei Modi, umschaltbar über `--moonwalk-mode`:
 
-**`hold` (Default)** – ein Eindreher, dann gehaltene Strafe:
+**`enter` (Default)** – Eindreher und dann A/D-Wechsel. Du hältst `W` und `Shift` selbst, das Makro fasst sie nicht an:
 
-1. Du läufst mit `W` (und `Shift`) und hältst `M4+M5` an der Maus.
-2. Das Spiel bekommt ein `W`-Release, damit der Vorwärtsdruck wegfällt.
-3. `D` geht runter, `A` gleichzeitig für einen kurzen Impuls ebenfalls, dann geht `A` wieder hoch.
-4. `D` bleibt gehalten, solange die Combo liegt: du läufst die Strafe (Moonwalk).
-5. Combo loslassen: `D` geht hoch, `W` wieder runter, du läufst geradeaus weiter.
+1. `W` liegt, du hältst `M4+M5`.
+2. Kurz `D` und `A` gleichzeitig: der Eindreher (Default 35 ms), danach geht `A` hoch.
+3. Ab dann wechseln sich `A` und `D` ab, Default 100 ms je Taste und 10 ms Pause (identisch zu den üblichen Razer-/AHK-Makros), solange die Combo liegt.
+4. Combo loslassen: beide Tasten hoch, du läufst mit dem gehaltenen `W` normal weiter.
 
-**`spam`** – klassischer Moonwalk wie in den üblichen Skripten: solange die Combo liegt, wechseln sich A und D ab, Default 100 ms je Taste und 10 ms Pause dazwischen. `W` wird dabei ebenfalls aus dem Spiel genommen, damit die Seitwärtsbewegung nicht diagonal wird.
+**`spam`** – nur der Wechsel, ohne Eindreher.
 
-```bash
-./run.sh --moonwalk --moonwalk-mode spam
-./run.sh --moonwalk --moonwalk-mode spam --moonwalk-pulse 130 --moonwalk-gap 1
-```
-
-Wichtig: Der Schritt passiert nur, wenn `W` gehalten wird. Ohne `W` macht die Combo nichts, damit sie dich beim normalen Gehen nicht ausbremst.
-
-Die Impulslänge streut zufällig: `moonwalk_overlap_ms` (Default 35) mal `1 ± moonwalk_jitter` (Default 0.2, also 28–42 ms). Passt du die Combo öfter hintereinander an, wiederholt sich keiner der Werte exakt, wie es ein Metronom tun würde.
+**`hold`** – ein Eindreher, dann bleibt `D` dauerhaft gehalten. Für diesen Modus ist `--suppress-w` sinnvoll, sonst läufst du `W+D` diagonal.
 
 ```bash
-./run.sh --moonwalk
+./run.sh --moonwalk                                   # enter: Turn + A/D-Wechsel
+./run.sh --moonwalk --moonwalk-pulse 130 --moonwalk-gap 1
+./run.sh --moonwalk --moonwalk-mode spam              # ohne Eindreher
 ./run.sh --moonwalk --moonwalk-hold a --moonwalk-tap d      # gespiegelt
-./run.sh --moonwalk --moonwalk-overlap 45 --moonwalk-jitter 0.3
-./run.sh --moonwalk --moonwalk-mode spam --moonwalk-pulse 100 --moonwalk-gap 10
-./run.sh --moonwalk --no-w-suppress                          # W bleibt liegen
 ```
 
-Config:
+Ohne gehaltenes `W` macht die Combo nichts. Sie bremst dich also beim normalen Gehen nicht aus.
+
+Alle Dauern streuen zufällig: `moonwalk_overlap_ms` (Default 35, Turn), `moonwalk_pulse_ms` (Default 100, Spam) und `moonwalk_gap_ms` (Default 10) mal `1 ± moonwalk_jitter` (Default 0.2). Gemessen: Turn 29–40 ms, Spam-Pulse 81–118 ms. Jeder Puls zieht neu, kein Metronom.
 
 ```toml
 moonwalk = true
+moonwalk_mode = "enter"
 moonwalk_hold = "d"
 moonwalk_tap = "a"
 moonwalk_overlap_ms = 35
-moonwalk_jitter = 0.2
-moonwalk_mode = "hold"
 moonwalk_pulse_ms = 100
 moonwalk_gap_ms = 10
+moonwalk_jitter = 0.2
+moonwalk_suppress_w = false
 ```
 
 Voraussetzungen und Grenzen:
 
 - Ein laufender `ydotoold` ist Pflicht (`systemctl --user start ydotool.service`, Autostart: `systemctl --user enable ydotool.service`). Der Daemon läuft als root und schreibt nach `/dev/uinput`; direkte uinput-Writes aus dem Userspace kommen auf diesem Kernel nicht beim Spiel an.
-- Tasten laufen über das virtuelle Gerät `ydotoold virtual device`. Das Overlay selbst ignoriert virtuelle Geräte, es gibt also keine Rückkopplung.
-- Das `W`-Release wirkt, weil Spiele den letzten Tastenzustand auswerten. Wertet ein Spiel pro Gerät aus, bleibt `W` gedrückt und du läufst diagonal statt seitwärts; dann hilft nur `--no-w-suppress` oder ein echter Grab-Remapper.
-- Nach `kill -9` kann `D` auf dem virtuellen Gerät hängen. Einmal `dbd-input-overlay` neu starten, der Start räumt `W`, `A` und `D` auf.
+- Tasten laufen über das virtuelle Gerät `ydotoold virtual device`. Das Overlay ignoriert virtuelle Geräte, es gibt also keine Rückkopplung.
+- `--suppress-w` blendet `W` für das Spiel aus (erst Down, dann Up, weil ydotoold ein Release ohne vorheriges Down verwirft). Das wirkt, weil Spiele den letzten Tastenzustand auswerten; wertet ein Spiel pro Gerät aus, bleibt `W` liegen.
+- Nach `kill -9` kann `A` oder `D` auf dem virtuellen Gerät hängen. Einmal `dbd-input-overlay` neu starten, der Start räumt `W`, `A` und `D` auf.
 
 ## Warum kein fertiges Tool?
 
@@ -219,7 +213,7 @@ python -m unittest discover -s tests -v
 ./run.sh --demo
 ```
 
-Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 59 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
+Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 63 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
 
 ## Bekannte Grenzen
 

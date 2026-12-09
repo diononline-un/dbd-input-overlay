@@ -77,7 +77,7 @@ class DbdOverlayApp:
         demo: bool = False,
         quit_after: float | None = None,
         no_settings: bool = False,
-        suppress_w: bool = True,
+        suppress_w: bool = False,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -534,10 +534,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--moonwalk-tap", choices=("a", "d"), help="Short counter-tap for the turn-in")
     parser.add_argument("--moonwalk-overlap", type=int, help="Turn-in pulse length in ms, default 35")
     parser.add_argument("--moonwalk-jitter", type=float, help="Human timing spread, 0.0 to 0.9, default 0.2")
-    parser.add_argument("--moonwalk-mode", choices=("hold", "spam"), help="hold: turn-in then keep strafe; spam: alternate A/D")
+    parser.add_argument(
+        "--moonwalk-mode",
+        choices=("enter", "spam", "hold"),
+        help="enter: turn-in then alternate A/D (default); spam: alternate A/D; hold: turn-in then keep strafe",
+    )
     parser.add_argument("--moonwalk-pulse", type=int, help="spam mode key hold in ms, default 100")
     parser.add_argument("--moonwalk-gap", type=int, help="spam mode pause in ms, default 10")
-    parser.add_argument("--no-w-suppress", action="store_true", help="Keep W held instead of hiding it from the game")
+    parser.add_argument("--suppress-w", action="store_true", help="Hide W from the game while the macro runs (default: hands off W)")
     parser.add_argument("--quit-after", type=float, help="Quit after N seconds, useful for screenshots")
     parser.add_argument("--list-devices", action="store_true", help="List input devices and exit")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -600,6 +604,8 @@ def main(argv: list[str] | None = None) -> int:
         config.moonwalk_pulse_ms = max(10, min(1000, args.moonwalk_pulse))
     if args.moonwalk_gap is not None:
         config.moonwalk_gap_ms = max(0, min(500, args.moonwalk_gap))
+    if args.suppress_w:
+        config.moonwalk_suppress_w = True
     if config.moonwalk and config.moonwalk_hold == config.moonwalk_tap:
         print("dbd-input-overlay: moonwalk hold and tap must differ", file=sys.stderr)
         return 2
@@ -611,6 +617,6 @@ def main(argv: list[str] | None = None) -> int:
         demo=args.demo,
         quit_after=args.quit_after,
         no_settings=args.no_settings,
-        suppress_w=not args.no_w_suppress,
+        suppress_w=config.moonwalk_suppress_w,
     )
     return app.run()
