@@ -14,6 +14,18 @@ class LayoutTests(unittest.TestCase):
                 self.assertLessEqual(rect.x + rect.w, layout.card_width)
                 self.assertLessEqual(rect.y + rect.h, layout.card_height)
 
+    def test_side_buttons_can_be_hidden(self):
+        both = build_layout(scale=1.0, show_numbers=True, show_mouse=True)
+        none = build_layout(scale=1.0, show_numbers=True, show_mouse=True, show_m4=False, show_m5=False)
+        only_m5 = build_layout(scale=1.0, show_numbers=True, show_mouse=True, show_m4=False, show_m5=True)
+
+        self.assertEqual(set(both.mouse_sides), {"M4", "M5"})
+        self.assertEqual(none.mouse_sides, {})
+        self.assertEqual(set(only_m5.mouse_sides), {"M5"})
+        for layout in (none, only_m5):
+            for rect in layout.mouse_sides.values():
+                self.assertLessEqual(rect.y + rect.h, layout.card_height)
+
     def test_numbers_can_be_hidden(self):
         with_numbers = build_layout(scale=1.0, show_numbers=True, show_mouse=True)
         without = build_layout(scale=1.0, show_numbers=False, show_mouse=True)

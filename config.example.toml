@@ -19,6 +19,8 @@ font = "Sans"
 
 show_numbers = true
 show_mouse = true
+show_m4 = true
+show_m5 = true
 
 # Optional device filters, matched against the evdev device name
 # keyboard_device = "Keychron"

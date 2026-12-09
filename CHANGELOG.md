@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-09 — M4/M5 einzeln im Overlay ausblendbar
+- Einstellungsfenster: eigene Schalter für die Seitentasten M4 und M5, unabhängig vom Mauscluster
+- Config `show_m4` / `show_m5`, CLI `--no-m4` / `--no-m5`; Layout lässt den Platz frei, Karte bleibt gleich groß
+- Bugfix dabei: die Schalter für Zahlenreihe und Mauscluster schrieben in falsche Config-Felder und bewirkten nichts
+- Einstellungsfenster headless geprüft (4 Schalter, Config-Abgleich, Zurücksetzen); 1 neuer Test (64 gesamt)
+- Ausblenden ist reine Anzeige, das Moonwalk-Makro reagiert weiter auf M4+M5
+
 ## 2026-12-09 — Moonwalk-Makro (M4+M5)
 - Neues Modul `dbd_overlay/moonwalk.py`: hält man M4+M5 bei gehaltenem W, gibt es ein W-Release, einen kurzen A+D-Impuls und danach gehaltenes D; beim Loslassen geht D hoch und W wieder runter
 - Drei Modi: `enter` (Default: Eindreher, dann A/D abwechselnd), `spam` (nur Wechsel) und `hold` (Eindreher + gehaltene Strafe), schaltbar über `--moonwalk-mode`

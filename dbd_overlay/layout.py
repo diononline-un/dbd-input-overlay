@@ -40,7 +40,13 @@ MOUSE_GAP = 10.0
 SHADOW = 6.0
 
 
-def build_layout(scale: float = 1.0, show_numbers: bool = True, show_mouse: bool = True) -> Layout:
+def build_layout(
+    scale: float = 1.0,
+    show_numbers: bool = True,
+    show_mouse: bool = True,
+    show_m4: bool = True,
+    show_m5: bool = True,
+) -> Layout:
     left_width = KEY + GAP + KEY + GAP + SHIFT_W + GAP + SPACE_W
     card_width = PAD * 2 + left_width
     if show_mouse:
@@ -82,12 +88,14 @@ def build_layout(scale: float = 1.0, show_numbers: bool = True, show_mouse: bool
         compass_center = (mouse_x + MOUSE_W / 2, mouse_top + compass_radius + 2)
         body_x = mouse_x + (MOUSE_W - 24) / 2
         mouse_body = Rect(body_x, mouse_top + 34, 24, 32)
-        mouse_sides = {
-            "M4": Rect(mouse_x + 1, mouse_top + 70, 18, 10),
-            "M5": Rect(mouse_x + MOUSE_W - 19, mouse_top + 70, 18, 10),
-        }
-        side_bottom = max(rect.y + rect.h for rect in mouse_sides.values())
-        card_height = max(card_height, side_bottom + 4.0)
+        mouse_sides = {}
+        if show_m4:
+            mouse_sides["M4"] = Rect(mouse_x + 1, mouse_top + 70, 18, 10)
+        if show_m5:
+            mouse_sides["M5"] = Rect(mouse_x + MOUSE_W - 19, mouse_top + 70, 18, 10)
+        if mouse_sides:
+            side_bottom = max(rect.y + rect.h for rect in mouse_sides.values())
+            card_height = max(card_height, side_bottom + 4.0)
 
     close_button = Rect(card_width - 18.0, 6.0, 12.0, 12.0)
 
