@@ -34,6 +34,8 @@ class Config:
     moonwalk_suppress_w: bool = False
     moonwalk_spin: int = 0
     moonwalk_spin_ms: int = 60
+    moonwalk_turn: str = "asd"
+    moonwalk_turn_ms: int = 45
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -99,6 +101,11 @@ def load_config(path: Path) -> Config:
         cfg.moonwalk_spin = max(-2000, min(2000, int(data["moonwalk_spin"])))
     if "moonwalk_spin_ms" in data:
         cfg.moonwalk_spin_ms = max(0, min(1000, int(data["moonwalk_spin_ms"])))
+    if "moonwalk_turn" in data:
+        letters = "".join(ch for ch in str(data["moonwalk_turn"]).lower() if ch in "wasd")
+        cfg.moonwalk_turn = letters[:8]
+    if "moonwalk_turn_ms" in data:
+        cfg.moonwalk_turn_ms = max(5, min(400, int(data["moonwalk_turn_ms"])))
     return cfg
 
 
@@ -129,6 +136,8 @@ def save_config(path: Path, cfg: Config) -> None:
         f"moonwalk_suppress_w = {str(cfg.moonwalk_suppress_w).lower()}",
         f"moonwalk_spin = {cfg.moonwalk_spin}",
         f"moonwalk_spin_ms = {cfg.moonwalk_spin_ms}",
+        f"moonwalk_turn = {json.dumps(cfg.moonwalk_turn)}",
+        f"moonwalk_turn_ms = {cfg.moonwalk_turn_ms}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-09 — Eindrehen per WASD statt per Maus
+- Einstieg neu: `moonwalk_turn` (Default `"asd"`) dreht die Bewegungsrichtung in Schritten durch A → S → D, `moonwalk_turn_ms` (Default 45) ist die Haltedauer je Schritt; nächste Taste geht runter, bevor die vorige hochgeht
+- `W` wird dafür automatisch für die Makro-Laufzeit ausgeblendet und beim Loslassen wieder gedrückt; `--suppress-w` gilt jetzt nur noch zusätzlich für `spam`
+- Der alte A+D-Impuls steckt nur noch in `hold`; `enter` = Eindreher + A/D-Wechsel
+- Maus-Drehung (`moonwalk_spin`) bleibt als optionaler Zusatz, Default 0
+- 68 Tests grün, Eindreher end-to-end über ydotoold verifiziert (W-Paar, A↓ S↓ A↑ D↓ S↑ D↑, Spam, W zurück)
+- Offen: im echten Spiel prüfen, wie viele Schritte/Richtung sich richtig anfühlen (`asd` vs. `dsa` vs. `asdw`)
+
 ## 2026-12-09 — Maus-Drehung beim Moonwalk-Einstieg
 - `moonwalk_spin` / `--moonwalk-spin`: relative X-Bewegung (REL_X) vor dem Tastendreher, in 8 Schritten über `moonwalk_spin_ms`, damit der Charakter in die Moonwalk-Richtung dreht
 - Nur im Modus `enter`; Default 0, also aus. Werte sind Counts, keine Grad; Kalibrier-Anleitung im README

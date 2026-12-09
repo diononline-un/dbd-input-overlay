@@ -19,7 +19,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Klick-durchlässig bis auf das kleine X zum Beenden
 - Kein Fokusklau, kein Tray
 - Demo-Modus ohne Spiel
-- Optionales Moonwalk-Makro: M4+M5 halten, während W liegt (Eindreher + A/D-Wechsel)
+- Optionales Moonwalk-Makro: M4+M5 halten, während W liegt (WASD-Eindreher + A/D-Wechsel)
 - Kein Root, kein Spiel-Hook
 
 ## Voraussetzungen
@@ -152,35 +152,40 @@ Die mittlere Maustaste wird als Rad-Klick im Mauscluster angezeigt.
 
 Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config. Drei Modi, umschaltbar über `--moonwalk-mode`:
 
-**`enter` (Default)** – Eindreher und dann A/D-Wechsel. Du hältst `W` und `Shift` selbst, das Makro fasst sie nicht an:
+**`enter` (Default)** – WASD-Eindreher, dann A/D-Wechsel:
 
-1. `W` liegt, du hältst `M4+M5`.
-2. Kurz `D` und `A` gleichzeitig: der Eindreher (Default 35 ms), danach geht `A` hoch.
+1. Du hältst `W` (und `Shift`), dann `M4+M5`.
+2. Das Makro blendet `W` für das Spiel aus und dreht die Bewegungsrichtung einmal durch: `A` → `S` → `D`, Default 45 ms je Schritt. Die nächste Taste geht runter, bevor die vorige hochgeht, damit die Drehung über die Diagonalen läuft und nicht ruckt.
 3. Ab dann wechseln sich `A` und `D` ab, Default 100 ms je Taste und 10 ms Pause (identisch zu den üblichen Razer-/AHK-Makros), solange die Combo liegt.
-4. Combo loslassen: beide Tasten hoch, du läufst mit dem gehaltenen `W` normal weiter.
+4. Combo loslassen: alles hoch, `W` wird wieder gedrückt, du läufst normal weiter.
 
-**Eindrehen per Maus** (`moonwalk_spin`, Default 0 = aus): Vor dem Tastendreher schickt das Makro eine relative X-Bewegung, also eine Kamera-Drehung, in 8 kleinen Schritten über `moonwalk_spin_ms` (Default 60 ms). Damit kommt der Charakter in die Moonwalk-Richtung, ohne dass du selbst ziehen musst.
+Der Eindreher ist der Teil, ohne den der Moonwalk nicht aussieht: die Bewegung muss einmal um die Kamera herum, bevor der A/D-Wechsel kommt. Er läuft über `moonwalk_turn` (Buchstaben, Default `"asd"`; andere Reihenfolge = andere Richtung, `"dsa"` dreht andersherum, `"asdw"` ist eine volle Runde) und `moonwalk_turn_ms` (Default 45 ms je Schritt). `moonwalk_turn = ""` schaltet ihn ab.
 
-```bash
-./run.sh --moonwalk --moonwalk-spin 400 --moonwalk-spin-ms 60
-```
-
-Die Zahl sind REL_X-Counts, keine Grad: wie viel Grad 400 Counts sind, hängt von deiner DBD-Empfindlichkeit ab. Kalibrieren: Wert setzen, im Spiel einmal auslösen, Drehung schauen, dann `neuer Wert = alter Wert × (gewünschte Grad ÷ beobachtete Grad)`. Negativer Wert dreht in die andere Richtung.
-
-**`spam`** – nur der Wechsel, ohne Eindreher und ohne Maus-Drehung.
-
-**`hold`** – ein Eindreher, dann bleibt `D` dauerhaft gehalten. Für diesen Modus ist `--suppress-w` sinnvoll, sonst läufst du `W+D` diagonal.
+Weil der Eindreher `W` braucht, blendet das Makro `W` für die Dauer des Makros aus und drückt es beim Loslassen wieder. Dein Finger bleibt auf `W` liegen, das Spiel sieht es nur kurz nicht. `Shift` wird nie angefasst.
 
 ```bash
-./run.sh --moonwalk                                   # enter: Turn + A/D-Wechsel
+./run.sh --moonwalk                                   # enter: WASD-Eindreher + A/D-Wechsel
+./run.sh --moonwalk --moonwalk-turn dsa               # andersherum drehen
+./run.sh --moonwalk --moonwalk-turn asdw --moonwalk-turn-ms 60
 ./run.sh --moonwalk --moonwalk-pulse 130 --moonwalk-gap 1
-./run.sh --moonwalk --moonwalk-mode spam              # ohne Eindreher
 ./run.sh --moonwalk --moonwalk-hold a --moonwalk-tap d      # gespiegelt
 ```
 
+**Maus-Drehung zusätzlich** (`moonwalk_spin`, Default 0 = aus): Nur wenn du beim Einstieg auch die Kamera mitdrehen willst, schickt das Makro vor dem WASD-Eindreher eine relative X-Bewegung in 8 kleinen Schritten über `moonwalk_spin_ms` (Default 60 ms).
+
+```bash
+./run.sh --moonwalk --moonwalk-spin 400
+```
+
+Die Zahl sind REL_X-Counts, keine Grad: wie viel Grad 400 Counts sind, hängt von deiner DBD-Empfindlichkeit ab. Kalibrieren: Wert setzen, einmal auslösen, Drehung anschauen, dann `neuer Wert = alter Wert × (gewünschte Grad ÷ beobachtete Grad)`. Negativ dreht andersherum.
+
+**`spam`** – nur der A/D-Wechsel, ohne Eindreher und ohne Maus-Drehung.
+
+**`hold`** – `A` und `D` kurz gleichzeitig (der Eindreher aus der ersten Version), dann bleibt `D` dauerhaft gehalten. Für diesen Modus ist `--suppress-w` sinnvoll, sonst läufst du `W+D` diagonal.
+
 Ohne gehaltenes `W` macht die Combo nichts. Sie bremst dich also beim normalen Gehen nicht aus.
 
-Alle Dauern streuen zufällig: `moonwalk_overlap_ms` (Default 35, Turn), `moonwalk_pulse_ms` (Default 100, Spam) und `moonwalk_gap_ms` (Default 10) mal `1 ± moonwalk_jitter` (Default 0.2). Gemessen: Turn 29–40 ms, Spam-Pulse 81–118 ms. Jeder Puls zieht neu, kein Metronom.
+Alle Dauern streuen zufällig: `moonwalk_turn_ms`, `moonwalk_pulse_ms` und `moonwalk_gap_ms` mal `1 ± moonwalk_jitter` (Default 0.2). Gemessen: Eindreher-Schritte 36–54 ms, Spam-Pulse 81–118 ms. Jeder Puls zieht neu, kein Metronom.
 
 ```toml
 moonwalk = true
@@ -188,6 +193,8 @@ moonwalk_mode = "enter"
 moonwalk_hold = "d"
 moonwalk_tap = "a"
 moonwalk_overlap_ms = 35
+moonwalk_turn = "asd"
+moonwalk_turn_ms = 45
 moonwalk_pulse_ms = 100
 moonwalk_gap_ms = 10
 moonwalk_jitter = 0.2
@@ -200,8 +207,8 @@ Voraussetzungen und Grenzen:
 
 - Ein laufender `ydotoold` ist Pflicht (`systemctl --user start ydotool.service`, Autostart: `systemctl --user enable ydotool.service`). Der Daemon läuft als root und schreibt nach `/dev/uinput`; direkte uinput-Writes aus dem Userspace kommen auf diesem Kernel nicht beim Spiel an.
 - Tasten laufen über das virtuelle Gerät `ydotoold virtual device`. Das Overlay ignoriert virtuelle Geräte, es gibt also keine Rückkopplung.
-- Maus-Drehung per Injection ist deutlich auffälliger als Tastendrücke und kann von Spielen mit Raw-Input ignoriert werden. Nur nutzen, wenn du weißt, was du tust.
-- `--suppress-w` blendet `W` für das Spiel aus (erst Down, dann Up, weil ydotoold ein Release ohne vorheriges Down verwirft). Das wirkt, weil Spiele den letzten Tastenzustand auswerten; wertet ein Spiel pro Gerät aus, bleibt `W` liegen.
+- Die Maus-Drehung per Injection (optional) ist deutlich auffälliger als Tastendrücke und kann von Spielen mit Raw-Input ignoriert werden.
+- `W` ausblenden funktioniert über ein Down/Up-Paar (ydotoold verwirft ein Release ohne vorheriges Down). Das wirkt, weil Spiele den letzten Tastenzustand auswerten; wertet ein Spiel pro Gerät aus, bleibt `W` liegen. Der Eindreher blendet `W` automatisch aus, `--suppress-w` macht dasselbe zusätzlich für `spam`.
 - Nach `kill -9` kann `A` oder `D` auf dem virtuellen Gerät hängen. Einmal `dbd-input-overlay` neu starten, der Start räumt `W`, `A` und `D` auf.
 
 ## Warum kein fertiges Tool?
@@ -226,7 +233,7 @@ python -m unittest discover -s tests -v
 ./run.sh --demo
 ```
 
-Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 66 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
+Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 68 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
 
 ## Bekannte Grenzen
 
@@ -234,5 +241,5 @@ Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moo
 - Es wird ein Mauszeiger-Gerät gelesen. Bei mehreren Mäusen per `mouse_device` auswählen.
 - Kein Tray. Start und Stop erfolgen über Kommando, Anwendungsmenü oder das X im Overlay.
 - Das Einstellungsfenster erscheint in Aufnahmen, solange es offen ist.
-- Das Moonwalk-Makro hängt an einem laufenden `ydotoold` und hat keinen Schalter im Einstellungsfenster; an/aus läuft über `--moonwalk` oder die Config.
+- Das Moonwalk-Makro hängt an einem laufenden `ydotoold` und hat keinen Schalter im Einstellungsfenster; an/aus läuft über `--moonwalk` oder die Config. Der Eindreher ist nicht im Spiel getestet, nur die Injection selbst.
 - Direct-Scanout kann das Overlay in seltenen Fällen verdecken. Falls das passiert, DBD im randlosen Fenstermodus starten.

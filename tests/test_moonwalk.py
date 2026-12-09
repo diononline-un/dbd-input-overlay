@@ -155,12 +155,19 @@ class MoonwalkTests(unittest.TestCase):
 
 
 class EnterModeTests(unittest.TestCase):
-    """Default: Eindreher, dann A/D-Wechsel, W und Shift bleiben unangetastet."""
+    """Default: WASD-Eindreher, dann A/D-Wechsel. W wird nur fuer den Eindreher ausgeblendet."""
 
     def setUp(self):
         self.state = OverlayState()
         self.out = Recorder()
-        self.macro = Moonwalk(self.state, pulse_ms=20, gap_ms=2, overlap_ms=20, jitter=0.0, sink=self.out)
+        self.macro = Moonwalk(
+            self.state,
+            pulse_ms=20,
+            gap_ms=2,
+            turn_ms=15,
+            jitter=0.0,
+            sink=self.out,
+        )
         self.out.events.clear()
 
     def tearDown(self):
@@ -177,37 +184,67 @@ class EnterModeTests(unittest.TestCase):
         self.state.release_button("M5")
         self.macro.tick()
 
-    def test_turn_first_then_alternate(self):
-        self.engage()
-        codes = [code for code, _ in self.running]
-        self.assertEqual(codes[:4], [ecodes.KEY_D, ecodes.KEY_A, ecodes.KEY_A, ecodes.KEY_D], codes[:4])
-        self.assertEqual([value for _, value in self.running[:4]], [1, 1, 0, 0], self.running[:4])
-        later = [code for code, _ in self.running[4:]]
+    def test_hides_w_then_rotates_through_wasd(self):
+        self.engage(0.12)
+        head = self.running[:8]
+        self.assertEqual(
+            head,
+            [
+                (ecodes.KEY_W, 1),
+                (ecodes.KEY_W, 0),
+                (ecodes.KEY_A, 1),
+                (ecodes.KEY_S, 1),
+                (ecodes.KEY_A, 0),
+                (ecodes.KEY_D, 1),
+                (ecodes.KEY_S, 0),
+                (ecodes.KEY_D, 0),
+            ],
+            head,
+        )
+
+    def test_alternates_after_the_turn(self):
+        self.engage(0.2)
+        later = [code for code, _ in self.running[8:]]
         self.assertIn(ecodes.KEY_A, later)
         self.assertIn(ecodes.KEY_D, later)
 
-    def test_never_touches_w_or_shift(self):
+    def test_never_touches_shift(self):
         self.engage()
-        codes = {code for code, _ in self.out.events}
-        self.assertNotIn(ecodes.KEY_W, codes)
-        self.assertNotIn(ecodes.KEY_LEFTSHIFT, codes)
+        self.assertNotIn(ecodes.KEY_LEFTSHIFT, {code for code, _ in self.out.events})
 
-    def test_release_stops_everything(self):
+    def test_release_restores_w_and_leaves_nothing_down(self):
         self.engage()
         pressed = set()
         for code, value in self.out.events:
             pressed.add(code) if value else pressed.discard(code)
-        self.assertEqual(pressed, set())
+        self.assertIn(ecodes.KEY_W, pressed)  # W gehoert wieder dem Spieler
+        self.assertEqual(pressed - {ecodes.KEY_W}, set())
+        self.assertFalse(self.macro.started)
+
+    def test_turn_can_be_disabled(self):
+        macro = Moonwalk(self.state, turn="", pulse_ms=20, gap_ms=2, jitter=0.0, sink=self.out)
+        self.out.events.clear()
+        try:
+            self.state.press_key("W")
+            self.state.press_button("M4")
+            self.state.press_button("M5")
+            macro.tick()
+            time.sleep(0.05)
+            macro.tick()
+        finally:
+            macro.close()
+        self.assertNotIn(ecodes.KEY_W, {code for code, _ in self.out.events})
+        self.assertNotIn(ecodes.KEY_S, {code for code, _ in self.out.events})
 
     def test_camera_turn_is_injected_in_chunks(self):
         macro = Moonwalk(
             self.state,
             spin=400,
             spin_ms=0,
+            turn="",
             jitter=0.0,
             pulse_ms=20,
             gap_ms=2,
-            overlap_ms=20,
             sink=self.out,
         )
         self.out.events.clear()
@@ -280,10 +317,11 @@ class SpamModeTests(unittest.TestCase):
 
     def test_release_leaves_no_key_down(self):
         self.engage()
-        tail = self.out.events[-3:]
-        self.assertIn((ecodes.KEY_A, 0), tail)
-        self.assertIn((ecodes.KEY_D, 0), tail)
-        self.assertIn((ecodes.KEY_W, 1), tail)
+        pressed = set()
+        for code, value in self.out.events:
+            pressed.add(code) if value else pressed.discard(code)
+        self.assertEqual(pressed, {ecodes.KEY_W})
+        self.assertEqual(self.out.events[-1], (ecodes.KEY_W, 1))
         self.assertFalse(self.macro.started)
         self.assertIsNone(self.macro._thread)
 

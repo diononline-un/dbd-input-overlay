@@ -26,7 +26,7 @@ show_m5 = true
 # keyboard_device = "Keychron"
 # mouse_device = "YJX"
 
-# Optionales Moonwalk-Makro: M4+M5 halten = ein Eindreh-Impuls, dann Strafe halten.
+# Optionales Moonwalk-Makro: M4+M5 halten (waehrend W liegt) = WASD-Eindreher, dann A/D-Wechsel.
 # Braucht einen laufenden ydotoold (systemctl --user start ydotool.service).
 # moonwalk = true
 # moonwalk_hold = "d"
@@ -34,8 +34,10 @@ show_m5 = true
 # moonwalk_overlap_ms = 35
 # moonwalk_jitter = 0.2
 # moonwalk_mode = "enter"  # enter = Eindreher + A/D abwechseln, spam = nur Wechsel, hold = Strafe halten
+# moonwalk_turn = "asd"    # Eindreher-Buchstaben, Reihenfolge = Drehrichtung ("" = aus)
+# moonwalk_turn_ms = 45    # Haltedauer je Eindreher-Schritt
 # moonwalk_pulse_ms = 100  # nur spam: Tastendauer
 # moonwalk_gap_ms = 10     # nur spam/enter: Pause zwischen den Tasten
-# moonwalk_suppress_w = false  # W waehrend des Makros aus dem Spiel nehmen
-# moonwalk_spin = 0            # Kamera-Drehung beim Einstieg in REL_X-Counts (0 = aus)
+# moonwalk_suppress_w = false  # W zusaetzlich auch im spam-Modus ausblenden (Eindreher blendet immer aus)
+# moonwalk_spin = 0            # zusaetzliche Kamera-Drehung beim Einstieg, REL_X-Counts (0 = aus)
 # moonwalk_spin_ms = 60        # Dauer dieser Drehung

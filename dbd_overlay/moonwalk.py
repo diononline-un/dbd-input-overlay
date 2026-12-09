@@ -12,10 +12,15 @@ Zwei Modi:
 Combo liegt, wechseln sich A und D staendig ab (Default 100 ms je Taste, 10 ms
 Pause dazwischen, wie Razer-Synapse- und AHK-Versionen es machen).
 
-``enter`` (Default) - beides: erst der Eindreher (A und D kurz zusammen), dann
-der A/D-Wechsel, solange die Combo liegt. W und Shift bleiben unberuehrt, die
-haelt der Spieler selbst; das Makro fasst W nur an, wenn ``suppress_w`` gesetzt
-ist.
+``enter`` (Default) - erst der WASD-Eindreher (Default ``asd``, also die
+Bewegungsrichtung in 90-Grad-Schritten drehen), dann der A/D-Wechsel, solange
+die Combo liegt. Den Eindreher braucht der Moonwalk: ohne die Drehung steht der
+Charakter falsch zur Kamera.
+
+Fuer den Eindreher muss W kurz aus dem Spiel raus, sonst wird aus der Drehung
+ein Diagonalhuepfer. Das Makro blendet W deshalb waehrend des Makros aus
+(Down/Up-Paar) und drueckt es beim Loslassen wieder. Shift bleibt immer beim
+Spieler.
 
 Alle Dauern streuen zufaellig (Default +-20 %, uniform), damit sich die
 Bewegung nicht wie ein Metronom anhoert.
@@ -35,6 +40,12 @@ import threading
 from evdev import ecodes
 
 STRAFE_CODES = {"a": ecodes.KEY_A, "d": ecodes.KEY_D}
+MOVE_CODES = {
+    "w": ecodes.KEY_W,
+    "a": ecodes.KEY_A,
+    "s": ecodes.KEY_S,
+    "d": ecodes.KEY_D,
+}
 SOURCE = "moonwalk"
 EVENT = struct.Struct("llHHi")  # input_event: timeval, type, code, value
 
@@ -82,6 +93,8 @@ class Moonwalk:
         gap_ms: int = 10,
         spin: int = 0,
         spin_ms: int = 60,
+        turn: str = "asd",
+        turn_ms: int = 45,
         sink=None,
         schedule=None,
         rng: random.Random | None = None,
@@ -95,6 +108,8 @@ class Moonwalk:
         self.gap = max(0, gap_ms) / 1000.0
         self.spin = spin
         self.spin_ms = max(0, spin_ms) / 1000.0
+        self.turn_keys = [key for key in turn.lower() if key in MOVE_CODES]
+        self.turn_step = max(5, turn_ms) / 1000.0
         self.state = state
         self.hold_code = STRAFE_CODES[hold]
         self.hold_name = hold.upper()
@@ -153,6 +168,7 @@ class Moonwalk:
     def _sanitize(self) -> None:
         """Nach einem harten Absturz koennen W/A/D auf dem virtuellen Geraet haengen."""
         self._write(ecodes.KEY_W, 0)
+        self._write(ecodes.KEY_S, 0)
         self._write(self.hold_code, 0)
         self._write(self.tap_code, 0)
 
@@ -169,7 +185,7 @@ class Moonwalk:
 
     def start(self) -> None:
         self.started = True
-        self.w_hidden = self.suppress_w and self.state.is_active("W")
+        self.w_hidden = (self.suppress_w or bool(self.turn_keys)) and self.state.is_active("W")
         if self.w_hidden:
             self._w_hide()
             self.w_asserted = False
@@ -207,30 +223,38 @@ class Moonwalk:
         if not step:
             self._stop_event.wait(0.001)
 
-    def _turn(self) -> None:
-        """A und D kurz gleichzeitig: der harte Richtungswechsel am Anfang."""
-        self._write(self.hold_code, 1)
-        self._mirror(self.hold_name, True)
-        self._write(self.tap_code, 1)
-        self._mirror(self.tap_name, True)
-        if self._stop_event.wait(self._spread(self.overlap)):
-            return
-        self._write(self.tap_code, 0)
-        self._mirror(self.tap_name, False)
+    def _rotate(self) -> None:
+        """WASD-Eindreher: Richtung in Schritten drehen, W ist dabei ausgeblendet.
+
+        Die naechste Taste geht runter, bevor die vorige hochgeht, so dreht die
+        Bewegung ueber die Diagonalen statt zu rucken.
+        """
+        stop = self._stop_event
+        previous = None
+        for key in self.turn_keys:
+            self._write(MOVE_CODES[key], 1)
+            self._mirror(key.upper(), True)
+            if previous is not None:
+                self._write(MOVE_CODES[previous], 0)
+                self._mirror(previous.upper(), False)
+            previous = key
+            if stop.wait(self._spread(self.turn_step)):
+                break
+        if previous is not None:
+            self._write(MOVE_CODES[previous], 0)
+            self._mirror(previous.upper(), False)
 
     def _enter_loop(self) -> None:
-        """Erst Eindreher, dann A/D-Wechsel bis stop()."""
+        """Erst optional Maus-Drehung, dann WASD-Eindreher, dann A/D-Wechsel."""
         stop = self._stop_event
         self._spin()
         if stop.is_set():
             return
-        self._turn()
+        self._rotate()
         if stop.is_set():
             return
         if stop.wait(self._spread(self.gap)):
             return
-        self._write(self.hold_code, 0)
-        self._mirror(self.hold_name, False)
         self._spam_loop()
 
     def _spam_loop(self) -> None:
@@ -259,6 +283,11 @@ class Moonwalk:
             for code, name in ((self.tap_code, self.tap_name), (self.hold_code, self.hold_name)):
                 self._write(code, 0)
                 self._mirror(name, False)
+            for key in self.turn_keys:
+                if key in ("a", "d"):
+                    continue  # oben schon freigegeben
+                self._write(MOVE_CODES[key], 0)
+                self._mirror(key.upper(), False)
             self._restore_w()
             return
         if self.tap_active:
