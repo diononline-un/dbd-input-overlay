@@ -148,13 +148,22 @@ Die mittlere Maustaste wird als Rad-Klick im Mauscluster angezeigt.
 
 ## Moonwalk-Makro (optional)
 
-Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config:
+Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config. Zwei Modi, umschaltbar über `--moonwalk-mode`:
+
+**`hold` (Default)** – ein Eindreher, dann gehaltene Strafe:
 
 1. Du läufst mit `W` (und `Shift`) und hältst `M4+M5` an der Maus.
 2. Das Spiel bekommt ein `W`-Release, damit der Vorwärtsdruck wegfällt.
 3. `D` geht runter, `A` gleichzeitig für einen kurzen Impuls ebenfalls, dann geht `A` wieder hoch.
 4. `D` bleibt gehalten, solange die Combo liegt: du läufst die Strafe (Moonwalk).
 5. Combo loslassen: `D` geht hoch, `W` wieder runter, du läufst geradeaus weiter.
+
+**`spam`** – klassischer Moonwalk wie in den üblichen Skripten: solange die Combo liegt, wechseln sich A und D ab, Default 100 ms je Taste und 10 ms Pause dazwischen. `W` wird dabei ebenfalls aus dem Spiel genommen, damit die Seitwärtsbewegung nicht diagonal wird.
+
+```bash
+./run.sh --moonwalk --moonwalk-mode spam
+./run.sh --moonwalk --moonwalk-mode spam --moonwalk-pulse 130 --moonwalk-gap 1
+```
 
 Wichtig: Der Schritt passiert nur, wenn `W` gehalten wird. Ohne `W` macht die Combo nichts, damit sie dich beim normalen Gehen nicht ausbremst.
 
@@ -164,6 +173,7 @@ Die Impulslänge streut zufällig: `moonwalk_overlap_ms` (Default 35) mal `1 ± 
 ./run.sh --moonwalk
 ./run.sh --moonwalk --moonwalk-hold a --moonwalk-tap d      # gespiegelt
 ./run.sh --moonwalk --moonwalk-overlap 45 --moonwalk-jitter 0.3
+./run.sh --moonwalk --moonwalk-mode spam --moonwalk-pulse 100 --moonwalk-gap 10
 ./run.sh --moonwalk --no-w-suppress                          # W bleibt liegen
 ```
 
@@ -175,6 +185,9 @@ moonwalk_hold = "d"
 moonwalk_tap = "a"
 moonwalk_overlap_ms = 35
 moonwalk_jitter = 0.2
+moonwalk_mode = "hold"
+moonwalk_pulse_ms = 100
+moonwalk_gap_ms = 10
 ```
 
 Voraussetzungen und Grenzen:
@@ -206,7 +219,7 @@ python -m unittest discover -s tests -v
 ./run.sh --demo
 ```
 
-Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 54 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
+Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 59 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
 
 ## Bekannte Grenzen
 

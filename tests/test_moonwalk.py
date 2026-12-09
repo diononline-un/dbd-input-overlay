@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from evdev import ecodes
@@ -146,6 +147,67 @@ class MoonwalkTests(unittest.TestCase):
         self.scheduler.fire()
         self.assertTrue(self.state.is_active("D"))
         self.assertFalse(self.state.is_active("A"))
+
+
+class SpamModeTests(unittest.TestCase):
+    def setUp(self):
+        self.state = OverlayState()
+        self.out = Recorder()
+        self.macro = Moonwalk(
+            self.state,
+            mode="spam",
+            pulse_ms=20,
+            gap_ms=2,
+            jitter=0.0,
+            sink=self.out,
+        )
+        self.out.events.clear()
+
+    def tearDown(self):
+        self.macro.close()
+
+    def engage(self):
+        self.state.press_key("W")
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        time.sleep(0.12)
+        self.running = list(self.out.events)
+        self.state.release_button("M5")
+        self.macro.tick()
+
+    def test_alternates_a_and_d(self):
+        self.engage()
+        codes = [code for code, _ in self.running]
+        self.assertEqual(codes[:2], [ecodes.KEY_W, ecodes.KEY_W])
+        pulses = self.running[2:]
+        pairs = len(pulses) // 2
+        self.assertGreaterEqual(pairs, 2)
+        for index in range(pairs):
+            down, up = pulses[index * 2], pulses[index * 2 + 1]
+            expected = ecodes.KEY_A if index % 2 == 0 else ecodes.KEY_D
+            self.assertEqual((down[0], down[1]), (expected, 1), pulses)
+            self.assertEqual((up[0], up[1]), (expected, 0), pulses)
+
+    def test_release_leaves_no_key_down(self):
+        self.engage()
+        tail = self.out.events[-3:]
+        self.assertIn((ecodes.KEY_A, 0), tail)
+        self.assertIn((ecodes.KEY_D, 0), tail)
+        self.assertIn((ecodes.KEY_W, 1), tail)
+        self.assertFalse(self.macro.started)
+        self.assertIsNone(self.macro._thread)
+
+    def test_spam_needs_w(self):
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        time.sleep(0.03)
+        self.assertEqual(self.out.events, [])
+
+    def test_rejects_unknown_mode(self):
+        with self.assertRaises(ValueError):
+            Moonwalk(self.state, mode="dance", sink=self.out)
 
 
 if __name__ == "__main__":

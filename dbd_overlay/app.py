@@ -149,6 +149,9 @@ class DbdOverlayApp:
                     tap=self.config.moonwalk_tap,
                     overlap_ms=self.config.moonwalk_overlap_ms,
                     jitter=self.config.moonwalk_jitter,
+                    mode=self.config.moonwalk_mode,
+                    pulse_ms=self.config.moonwalk_pulse_ms,
+                    gap_ms=self.config.moonwalk_gap_ms,
                     suppress_w=self.suppress_w,
                     sink=YdotoolSink(),
                 )
@@ -531,6 +534,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--moonwalk-tap", choices=("a", "d"), help="Short counter-tap for the turn-in")
     parser.add_argument("--moonwalk-overlap", type=int, help="Turn-in pulse length in ms, default 35")
     parser.add_argument("--moonwalk-jitter", type=float, help="Human timing spread, 0.0 to 0.9, default 0.2")
+    parser.add_argument("--moonwalk-mode", choices=("hold", "spam"), help="hold: turn-in then keep strafe; spam: alternate A/D")
+    parser.add_argument("--moonwalk-pulse", type=int, help="spam mode key hold in ms, default 100")
+    parser.add_argument("--moonwalk-gap", type=int, help="spam mode pause in ms, default 10")
     parser.add_argument("--no-w-suppress", action="store_true", help="Keep W held instead of hiding it from the game")
     parser.add_argument("--quit-after", type=float, help="Quit after N seconds, useful for screenshots")
     parser.add_argument("--list-devices", action="store_true", help="List input devices and exit")
@@ -588,6 +594,12 @@ def main(argv: list[str] | None = None) -> int:
         config.moonwalk_overlap_ms = max(5, min(400, args.moonwalk_overlap))
     if args.moonwalk_jitter is not None:
         config.moonwalk_jitter = max(0.0, min(0.9, args.moonwalk_jitter))
+    if args.moonwalk_mode:
+        config.moonwalk_mode = args.moonwalk_mode
+    if args.moonwalk_pulse is not None:
+        config.moonwalk_pulse_ms = max(10, min(1000, args.moonwalk_pulse))
+    if args.moonwalk_gap is not None:
+        config.moonwalk_gap_ms = max(0, min(500, args.moonwalk_gap))
     if config.moonwalk and config.moonwalk_hold == config.moonwalk_tap:
         print("dbd-input-overlay: moonwalk hold and tap must differ", file=sys.stderr)
         return 2

@@ -1,14 +1,19 @@
-"""M4+M5 auf der Maus: einmal Eindrehen, dann Strafe halten.
+"""M4+M5 auf der Maus: Moonwalk, solange die Combo liegt und W gehalten wird.
 
-Ablauf, solange die Seitentasten-Combo liegt und W gehalten wird:
+Zwei Modi:
 
-1. W wird fuer das Spiel losgelassen ("W ignorieren")
-2. Strafe-Taste (Default D) runter, Gegen-Taste (Default A) gleichzeitig runter
-3. nach der Pulsdauer geht die Gegen-Taste hoch -> reine Strafe (Moonwalk)
-4. beim Loslassen der Combo: Strafe hoch, W wieder runter -> wieder geradeaus
+``hold`` (Default) - einmal Eindrehen, dann Strafe halten:
+  1. W wird fuer das Spiel losgelassen ("W ignorieren")
+  2. Strafe-Taste (Default D) runter, Gegen-Taste (Default A) gleichzeitig runter
+  3. nach der Pulsdauer geht die Gegen-Taste hoch -> reine Strafe
+  4. beim Loslassen der Combo: Strafe hoch, W wieder runter -> wieder geradeaus
 
-Die Pulsdauer streut zufaellig (Default +-20 %, uniform), damit sich die
-Eindreher nicht wie ein Metronom wiederholen.
+``spam`` - klassischer Moonwalk aus den ueblichen Makro-Skripten: waehrend die
+Combo liegt, wechseln sich A und D staendig ab (Default 100 ms je Taste, 10 ms
+Pause dazwischen, wie Razer-Synapse- und AHK-Versionen es machen).
+
+Alle Dauern streuen zufaellig (Default +-20 %, uniform), damit sich die
+Bewegung nicht wie ein Metronom anhoert.
 
 Injiziert wird ueber ydotoold: uinput-Writes aus dem Userspace kommen auf
 diesem Kern nicht beim Spiel an, der ydotoold-Daemon (root) schon.
@@ -61,12 +66,20 @@ class Moonwalk:
         overlap_ms: int = 35,
         suppress_w: bool = True,
         jitter: float = 0.2,
+        mode: str = "hold",
+        pulse_ms: int = 100,
+        gap_ms: int = 10,
         sink=None,
         schedule=None,
         rng: random.Random | None = None,
     ) -> None:
         if hold == tap:
             raise ValueError("hold and tap must differ")
+        if mode not in ("hold", "spam"):
+            raise ValueError("mode must be 'hold' or 'spam'")
+        self.mode = mode
+        self.pulse = max(10, pulse_ms) / 1000.0
+        self.gap = max(0, gap_ms) / 1000.0
         self.state = state
         self.hold_code = STRAFE_CODES[hold]
         self.hold_name = hold.upper()
@@ -84,6 +97,8 @@ class Moonwalk:
         self.w_asserted = False
         self._timer_handle = None
         self._closed = False
+        self._stop_event: threading.Event | None = None
+        self._thread: threading.Thread | None = None
         atexit.register(self.close)
         self._sanitize()
 
@@ -105,11 +120,14 @@ class Moonwalk:
             self.state.release_key(name, SOURCE)
 
     # -- Zeitverhalten -------------------------------------------------------
-    def tap_duration(self) -> float:
-        """Pulsdauer mit menschlicher Streuung (uniform, wie uebliche Humanizer)."""
+    def _spread(self, base: float) -> float:
+        """Dauer mit menschlicher Streuung (uniform, wie uebliche Humanizer)."""
         if not self.jitter:
-            return self.overlap
-        return max(0.001, self.overlap * self.rng.uniform(1.0 - self.jitter, 1.0 + self.jitter))
+            return base
+        return max(0.001, base * self.rng.uniform(1.0 - self.jitter, 1.0 + self.jitter))
+
+    def tap_duration(self) -> float:
+        return self._spread(self.overlap)
 
     def _sanitize(self) -> None:
         """Nach einem harten Absturz koennen W/A/D auf dem virtuellen Geraet haengen."""
@@ -134,6 +152,11 @@ class Moonwalk:
         if self.w_hidden:
             self._w_hide()
             self.w_asserted = False
+        if self.mode == "spam":
+            self._stop_event = threading.Event()
+            self._thread = threading.Thread(target=self._spam_loop, name="moonwalk-spam", daemon=True)
+            self._thread.start()
+            return
         self._write(self.hold_code, 1)
         self._mirror(self.hold_name, True)
         self._write(self.tap_code, 1)
@@ -148,8 +171,34 @@ class Moonwalk:
         self._write(self.tap_code, 0)
         self._mirror(self.tap_name, False)
 
+    def _spam_loop(self) -> None:
+        """A und D abwechseln, bis stop() das Event setzt."""
+        stop = self._stop_event
+        while not stop.is_set():
+            for code, name in ((self.tap_code, self.tap_name), (self.hold_code, self.hold_name)):
+                self._write(code, 1)
+                self._mirror(name, True)
+                if stop.wait(self._spread(self.pulse)):
+                    return
+                self._write(code, 0)
+                self._mirror(name, False)
+                if stop.wait(self._spread(self.gap)):
+                    return
+
     def stop(self) -> None:
         self.started = False
+        if self.mode == "spam":
+            if self._stop_event is not None:
+                self._stop_event.set()
+            if self._thread is not None:
+                self._thread.join(timeout=0.5)
+                self._thread = None
+            self._stop_event = None
+            for code, name in ((self.tap_code, self.tap_name), (self.hold_code, self.hold_name)):
+                self._write(code, 0)
+                self._mirror(name, False)
+            self._restore_w()
+            return
         if self.tap_active:
             if self._timer_handle is not None and hasattr(self._timer_handle, "cancel"):
                 self._timer_handle.cancel()
@@ -157,6 +206,9 @@ class Moonwalk:
         self._timer_handle = None
         self._write(self.hold_code, 0)
         self._mirror(self.hold_name, False)
+        self._restore_w()
+
+    def _restore_w(self) -> None:
         if self.w_hidden and self.state.is_active("W"):
             self._write(ecodes.KEY_W, 1)
             self.w_asserted = True

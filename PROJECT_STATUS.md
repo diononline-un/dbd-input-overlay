@@ -16,7 +16,7 @@ next_steps:
 - Einstellungs-GUI für Monitor, 9 Anker, Randabstand, Größe, Akzentfarbe, Panel-Deckkraft und Anzeige-Schalter
 - Live-Rebuild ohne Neustart, Config-Speicherung, Reset, Escape/× zum Schließen
 - evdev-Reader für Keychron V5 und YJX-Maus, inkl. Seitentasten und Bewegungsrichtung
-- Moonwalk-Makro (default aus): M4+M5 bei gehaltenem W -> Eindrehen, Strafe halten, bei Release zurück zu W; Pulsdauer mit ±20 % Streuung, Injection über ydotoold
-- 55 Unit-Tests; Moonwalk-Ablauf end-to-end über ydotoold verifiziert; GUI, Ankerpositionen und GPU-Screen-Recorder-Aufnahme verifiziert
+- Moonwalk-Makro (default aus): M4+M5 bei gehaltenem W, zwei Modi (`hold`: Eindrehen + Strafe halten, `spam`: A/D abwechselnd 100/10 ms), ±20 % Zeitstreuung, Injection über ydotoold
+- 59 Unit-Tests; beide Moonwalk-Modi end-to-end über ydotoold verifiziert; GUI, Ankerpositionen und GPU-Screen-Recorder-Aufnahme verifiziert
 - GitHub: https://github.com/diononline-un/dbd-input-overlay (privat)
 - Offen: echter Klick-/Tastaturtest, Systempaket

@@ -26,6 +26,9 @@ class Config:
     moonwalk_tap: str = "a"
     moonwalk_overlap_ms: int = 35
     moonwalk_jitter: float = 0.2
+    moonwalk_mode: str = "hold"
+    moonwalk_pulse_ms: int = 100
+    moonwalk_gap_ms: int = 10
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -75,6 +78,12 @@ def load_config(path: Path) -> Config:
         cfg.moonwalk_overlap_ms = max(5, min(400, int(data["moonwalk_overlap_ms"])))
     if "moonwalk_jitter" in data:
         cfg.moonwalk_jitter = _clamp(float(data["moonwalk_jitter"]), 0.0, 0.9)
+    if "moonwalk_mode" in data and str(data["moonwalk_mode"]).lower() in ("hold", "spam"):
+        cfg.moonwalk_mode = str(data["moonwalk_mode"]).lower()
+    if "moonwalk_pulse_ms" in data:
+        cfg.moonwalk_pulse_ms = max(10, min(1000, int(data["moonwalk_pulse_ms"])))
+    if "moonwalk_gap_ms" in data:
+        cfg.moonwalk_gap_ms = max(0, min(500, int(data["moonwalk_gap_ms"])))
     return cfg
 
 
@@ -97,6 +106,9 @@ def save_config(path: Path, cfg: Config) -> None:
         f"moonwalk_tap = {json.dumps(cfg.moonwalk_tap)}",
         f"moonwalk_overlap_ms = {cfg.moonwalk_overlap_ms}",
         f"moonwalk_jitter = {cfg.moonwalk_jitter:g}",
+        f"moonwalk_mode = {json.dumps(cfg.moonwalk_mode)}",
+        f"moonwalk_pulse_ms = {cfg.moonwalk_pulse_ms}",
+        f"moonwalk_gap_ms = {cfg.moonwalk_gap_ms}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")

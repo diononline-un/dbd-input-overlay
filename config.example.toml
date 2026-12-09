@@ -31,3 +31,6 @@ show_mouse = true
 # moonwalk_tap = "a"
 # moonwalk_overlap_ms = 35
 # moonwalk_jitter = 0.2
+# moonwalk_mode = "hold"   # hold = Eindrehen + Strafe halten, spam = A/D abwechseln
+# moonwalk_pulse_ms = 100  # nur spam: Tastendauer
+# moonwalk_gap_ms = 10     # nur spam: Pause zwischen den Tasten
