@@ -37,3 +37,5 @@ show_m5 = true
 # moonwalk_pulse_ms = 100  # nur spam: Tastendauer
 # moonwalk_gap_ms = 10     # nur spam/enter: Pause zwischen den Tasten
 # moonwalk_suppress_w = false  # W waehrend des Makros aus dem Spiel nehmen
+# moonwalk_spin = 0            # Kamera-Drehung beim Einstieg in REL_X-Counts (0 = aus)
+# moonwalk_spin_ms = 60        # Dauer dieser Drehung

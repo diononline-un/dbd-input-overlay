@@ -58,6 +58,12 @@ class YdotoolSink:
         self._send(ecodes.EV_KEY, code, value)
         self._send(ecodes.EV_SYN, ecodes.SYN_REPORT, 0)
 
+    def move(self, dx: int) -> None:
+        if not dx:
+            return
+        self._send(ecodes.EV_REL, ecodes.REL_X, dx)
+        self._send(ecodes.EV_SYN, ecodes.SYN_REPORT, 0)
+
     def close(self) -> None:
         self._sock.close()
 
@@ -74,6 +80,8 @@ class Moonwalk:
         mode: str = "enter",
         pulse_ms: int = 100,
         gap_ms: int = 10,
+        spin: int = 0,
+        spin_ms: int = 60,
         sink=None,
         schedule=None,
         rng: random.Random | None = None,
@@ -85,6 +93,8 @@ class Moonwalk:
         self.mode = mode
         self.pulse = max(10, pulse_ms) / 1000.0
         self.gap = max(0, gap_ms) / 1000.0
+        self.spin = spin
+        self.spin_ms = max(0, spin_ms) / 1000.0
         self.state = state
         self.hold_code = STRAFE_CODES[hold]
         self.hold_name = hold.upper()
@@ -117,6 +127,12 @@ class Moonwalk:
     def _write(self, code: int, value: int) -> None:
         if self.sink is not None:
             self.sink.key(code, value)
+
+    def _write_rel(self, dx: int) -> None:
+        if self.sink is None:
+            return
+        self.sink.move(dx)
+        self.state.add_motion(dx, 0)
 
     def _mirror(self, name: str, down: bool) -> None:
         if down:
@@ -177,6 +193,20 @@ class Moonwalk:
         self._write(self.tap_code, 0)
         self._mirror(self.tap_name, False)
 
+    def _spin(self) -> None:
+        """Kamera-Drehung als REL_X-Bewegung, in kleinen Schritten wie eine Hand."""
+        if not self.spin:
+            return
+        chunks = 8
+        base, rest = divmod(self.spin, chunks)
+        step = self.spin_ms / chunks if self.spin_ms else 0.0
+        for index in range(chunks):
+            self._write_rel(base + (rest if index == chunks - 1 else 0))
+            if step and self._stop_event.wait(self._spread(step)):
+                return
+        if not step:
+            self._stop_event.wait(0.001)
+
     def _turn(self) -> None:
         """A und D kurz gleichzeitig: der harte Richtungswechsel am Anfang."""
         self._write(self.hold_code, 1)
@@ -191,6 +221,9 @@ class Moonwalk:
     def _enter_loop(self) -> None:
         """Erst Eindreher, dann A/D-Wechsel bis stop()."""
         stop = self._stop_event
+        self._spin()
+        if stop.is_set():
+            return
         self._turn()
         if stop.is_set():
             return

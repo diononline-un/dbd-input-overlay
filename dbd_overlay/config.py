@@ -32,6 +32,8 @@ class Config:
     moonwalk_pulse_ms: int = 100
     moonwalk_gap_ms: int = 10
     moonwalk_suppress_w: bool = False
+    moonwalk_spin: int = 0
+    moonwalk_spin_ms: int = 60
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -93,6 +95,10 @@ def load_config(path: Path) -> Config:
         cfg.moonwalk_gap_ms = max(0, min(500, int(data["moonwalk_gap_ms"])))
     if "moonwalk_suppress_w" in data:
         cfg.moonwalk_suppress_w = bool(data["moonwalk_suppress_w"])
+    if "moonwalk_spin" in data:
+        cfg.moonwalk_spin = max(-2000, min(2000, int(data["moonwalk_spin"])))
+    if "moonwalk_spin_ms" in data:
+        cfg.moonwalk_spin_ms = max(0, min(1000, int(data["moonwalk_spin_ms"])))
     return cfg
 
 
@@ -121,6 +127,8 @@ def save_config(path: Path, cfg: Config) -> None:
         f"moonwalk_pulse_ms = {cfg.moonwalk_pulse_ms}",
         f"moonwalk_gap_ms = {cfg.moonwalk_gap_ms}",
         f"moonwalk_suppress_w = {str(cfg.moonwalk_suppress_w).lower()}",
+        f"moonwalk_spin = {cfg.moonwalk_spin}",
+        f"moonwalk_spin_ms = {cfg.moonwalk_spin_ms}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")

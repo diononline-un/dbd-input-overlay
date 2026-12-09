@@ -159,7 +159,15 @@ Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config. Drei
 3. Ab dann wechseln sich `A` und `D` ab, Default 100 ms je Taste und 10 ms Pause (identisch zu den üblichen Razer-/AHK-Makros), solange die Combo liegt.
 4. Combo loslassen: beide Tasten hoch, du läufst mit dem gehaltenen `W` normal weiter.
 
-**`spam`** – nur der Wechsel, ohne Eindreher.
+**Eindrehen per Maus** (`moonwalk_spin`, Default 0 = aus): Vor dem Tastendreher schickt das Makro eine relative X-Bewegung, also eine Kamera-Drehung, in 8 kleinen Schritten über `moonwalk_spin_ms` (Default 60 ms). Damit kommt der Charakter in die Moonwalk-Richtung, ohne dass du selbst ziehen musst.
+
+```bash
+./run.sh --moonwalk --moonwalk-spin 400 --moonwalk-spin-ms 60
+```
+
+Die Zahl sind REL_X-Counts, keine Grad: wie viel Grad 400 Counts sind, hängt von deiner DBD-Empfindlichkeit ab. Kalibrieren: Wert setzen, im Spiel einmal auslösen, Drehung schauen, dann `neuer Wert = alter Wert × (gewünschte Grad ÷ beobachtete Grad)`. Negativer Wert dreht in die andere Richtung.
+
+**`spam`** – nur der Wechsel, ohne Eindreher und ohne Maus-Drehung.
 
 **`hold`** – ein Eindreher, dann bleibt `D` dauerhaft gehalten. Für diesen Modus ist `--suppress-w` sinnvoll, sonst läufst du `W+D` diagonal.
 
@@ -184,12 +192,15 @@ moonwalk_pulse_ms = 100
 moonwalk_gap_ms = 10
 moonwalk_jitter = 0.2
 moonwalk_suppress_w = false
+moonwalk_spin = 0
+moonwalk_spin_ms = 60
 ```
 
 Voraussetzungen und Grenzen:
 
 - Ein laufender `ydotoold` ist Pflicht (`systemctl --user start ydotool.service`, Autostart: `systemctl --user enable ydotool.service`). Der Daemon läuft als root und schreibt nach `/dev/uinput`; direkte uinput-Writes aus dem Userspace kommen auf diesem Kernel nicht beim Spiel an.
 - Tasten laufen über das virtuelle Gerät `ydotoold virtual device`. Das Overlay ignoriert virtuelle Geräte, es gibt also keine Rückkopplung.
+- Maus-Drehung per Injection ist deutlich auffälliger als Tastendrücke und kann von Spielen mit Raw-Input ignoriert werden. Nur nutzen, wenn du weißt, was du tust.
 - `--suppress-w` blendet `W` für das Spiel aus (erst Down, dann Up, weil ydotoold ein Release ohne vorheriges Down verwirft). Das wirkt, weil Spiele den letzten Tastenzustand auswerten; wertet ein Spiel pro Gerät aus, bleibt `W` liegen.
 - Nach `kill -9` kann `A` oder `D` auf dem virtuellen Gerät hängen. Einmal `dbd-input-overlay` neu starten, der Start räumt `W`, `A` und `D` auf.
 
@@ -215,7 +226,7 @@ python -m unittest discover -s tests -v
 ./run.sh --demo
 ```
 
-Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 63 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
+Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 66 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
 
 ## Bekannte Grenzen
 

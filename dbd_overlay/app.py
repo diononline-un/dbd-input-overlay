@@ -152,6 +152,8 @@ class DbdOverlayApp:
                     mode=self.config.moonwalk_mode,
                     pulse_ms=self.config.moonwalk_pulse_ms,
                     gap_ms=self.config.moonwalk_gap_ms,
+                    spin=self.config.moonwalk_spin,
+                    spin_ms=self.config.moonwalk_spin_ms,
                     suppress_w=self.suppress_w,
                     sink=YdotoolSink(),
                 )
@@ -551,6 +553,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--moonwalk-pulse", type=int, help="spam mode key hold in ms, default 100")
     parser.add_argument("--moonwalk-gap", type=int, help="spam mode pause in ms, default 10")
+    parser.add_argument("--moonwalk-spin", type=int, help="camera turn at entry as REL_X counts, default 0 (off)")
+    parser.add_argument("--moonwalk-spin-ms", type=int, help="duration of the injected camera turn, default 60")
     parser.add_argument("--suppress-w", action="store_true", help="Hide W from the game while the macro runs (default: hands off W)")
     parser.add_argument("--quit-after", type=float, help="Quit after N seconds, useful for screenshots")
     parser.add_argument("--list-devices", action="store_true", help="List input devices and exit")
@@ -618,6 +622,10 @@ def main(argv: list[str] | None = None) -> int:
         config.moonwalk_pulse_ms = max(10, min(1000, args.moonwalk_pulse))
     if args.moonwalk_gap is not None:
         config.moonwalk_gap_ms = max(0, min(500, args.moonwalk_gap))
+    if args.moonwalk_spin is not None:
+        config.moonwalk_spin = max(-2000, min(2000, args.moonwalk_spin))
+    if args.moonwalk_spin_ms is not None:
+        config.moonwalk_spin_ms = max(0, min(1000, args.moonwalk_spin_ms))
     if args.suppress_w:
         config.moonwalk_suppress_w = True
     if config.moonwalk and config.moonwalk_hold == config.moonwalk_tap:

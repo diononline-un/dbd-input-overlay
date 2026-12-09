@@ -14,6 +14,9 @@ class Recorder:
     def key(self, code, value):
         self.events.append((code, value))
 
+    def move(self, dx):
+        self.events.append(("rel", dx))
+
 
 class Scheduler:
     def __init__(self):
@@ -195,6 +198,36 @@ class EnterModeTests(unittest.TestCase):
         for code, value in self.out.events:
             pressed.add(code) if value else pressed.discard(code)
         self.assertEqual(pressed, set())
+
+    def test_camera_turn_is_injected_in_chunks(self):
+        macro = Moonwalk(
+            self.state,
+            spin=400,
+            spin_ms=0,
+            jitter=0.0,
+            pulse_ms=20,
+            gap_ms=2,
+            overlap_ms=20,
+            sink=self.out,
+        )
+        self.out.events.clear()
+        try:
+            self.state.press_key("W")
+            self.state.press_button("M4")
+            self.state.press_button("M5")
+            macro.tick()
+            time.sleep(0.05)
+            macro.tick()
+        finally:
+            macro.close()
+        rels = [value for kind, value in self.out.events if kind == "rel"]
+        self.assertEqual(len(rels), 8)
+        self.assertEqual(sum(rels), 400)
+        self.assertTrue(all(isinstance(value, int) for value in rels))
+
+    def test_no_camera_turn_when_spin_is_zero(self):
+        self.engage(0.05)
+        self.assertNotIn("rel", [kind for kind, _ in self.out.events])
 
     def test_nothing_without_w(self):
         self.state.press_button("M4")

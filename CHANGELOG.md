@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-09 — Maus-Drehung beim Moonwalk-Einstieg
+- `moonwalk_spin` / `--moonwalk-spin`: relative X-Bewegung (REL_X) vor dem Tastendreher, in 8 Schritten über `moonwalk_spin_ms`, damit der Charakter in die Moonwalk-Richtung dreht
+- Nur im Modus `enter`; Default 0, also aus. Werte sind Counts, keine Grad; Kalibrier-Anleitung im README
+- Injection über das ydotoold-Gerät, Drehung wird zusätzlich an die Kompassanzeige gespiegelt
+- 2 neue Tests (66 gesamt), REL_X-Events end-to-end über ydotoold verifiziert (400 Counts = 8 × 50, danach Tastendreher)
+- Offen: im echten Spiel prüfen, ob DBD die injizierte Mausbewegung als Kamera übernimmt
+
 ## 2026-12-09 — M4/M5 einzeln im Overlay ausblendbar
 - Einstellungsfenster: eigene Schalter für die Seitentasten M4 und M5, unabhängig vom Mauscluster
 - Config `show_m4` / `show_m5`, CLI `--no-m4` / `--no-m5`; Layout lässt den Platz frei, Karte bleibt gleich groß
