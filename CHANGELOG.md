@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-09 — Moonwalk-Makro (M4+M5)
+- Neues Modul `dbd_overlay/moonwalk.py`: hält man M4+M5 bei gehaltenem W, gibt es ein W-Release, einen kurzen A+D-Impuls und danach gehaltenes D; beim Loslassen geht D hoch und W wieder runter
+- Pulsdauer streut uniform mit ±20 % (`moonwalk_overlap_ms`, `moonwalk_jitter`), damit sich Wiederholungen nicht gleichen
+- Injection über ydotoold statt eigenem uinput: direkte Userspace-uinput-Writes kamen auf diesem Kernel nicht beim Spiel an
+- CLI `--moonwalk`, `--moonwalk-hold/-tap/-overlap/-jitter`, `--no-w-suppress`; Config-Keys und Start-Aufräumen hängender W/A/D
+- 12 neue Tests (55 gesamt), Ablauf end-to-end über ydotoold verifiziert; Antwortzeit 29–40 ms bei 35 ms Soll
+- Offen: Test im echten Offline-Lauf, Schalter im Einstellungsfenster
+
 ## 2026-10-19 — Einstellungs-GUI und Beenden-X
 - Layer-Shell-Einstellungsfenster mit Monitorwahl, 9 Ankerpositionen, Randabstand, Scale, Akzentfarbe und Panel-Deckkraft
 - Live-Übernahme aller Änderungen, automatisches Speichern, Zurücksetzen und Escape/× zum Schließen

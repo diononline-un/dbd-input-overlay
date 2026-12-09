@@ -21,6 +21,11 @@ class Config:
     show_mouse: bool = True
     mouse_device: str = ""
     keyboard_device: str = ""
+    moonwalk: bool = False
+    moonwalk_hold: str = "d"
+    moonwalk_tap: str = "a"
+    moonwalk_overlap_ms: int = 35
+    moonwalk_jitter: float = 0.2
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -60,6 +65,16 @@ def load_config(path: Path) -> Config:
         cfg.mouse_device = str(data["mouse_device"])
     if "keyboard_device" in data:
         cfg.keyboard_device = str(data["keyboard_device"])
+    if "moonwalk" in data:
+        cfg.moonwalk = bool(data["moonwalk"])
+    if "moonwalk_hold" in data and str(data["moonwalk_hold"]).lower() in ("a", "d"):
+        cfg.moonwalk_hold = str(data["moonwalk_hold"]).lower()
+    if "moonwalk_tap" in data and str(data["moonwalk_tap"]).lower() in ("a", "d"):
+        cfg.moonwalk_tap = str(data["moonwalk_tap"]).lower()
+    if "moonwalk_overlap_ms" in data:
+        cfg.moonwalk_overlap_ms = max(5, min(400, int(data["moonwalk_overlap_ms"])))
+    if "moonwalk_jitter" in data:
+        cfg.moonwalk_jitter = _clamp(float(data["moonwalk_jitter"]), 0.0, 0.9)
     return cfg
 
 
@@ -77,6 +92,11 @@ def save_config(path: Path, cfg: Config) -> None:
         f"show_mouse = {str(cfg.show_mouse).lower()}",
         f"mouse_device = {json.dumps(cfg.mouse_device)}",
         f"keyboard_device = {json.dumps(cfg.keyboard_device)}",
+        f"moonwalk = {str(cfg.moonwalk).lower()}",
+        f"moonwalk_hold = {json.dumps(cfg.moonwalk_hold)}",
+        f"moonwalk_tap = {json.dumps(cfg.moonwalk_tap)}",
+        f"moonwalk_overlap_ms = {cfg.moonwalk_overlap_ms}",
+        f"moonwalk_jitter = {cfg.moonwalk_jitter:g}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")

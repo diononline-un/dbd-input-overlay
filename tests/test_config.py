@@ -48,6 +48,38 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.panel_alpha, 0.0)
             self.assertEqual(cfg.margin, 0)
 
+    def test_moonwalk_roundtrip_and_clamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            cfg = Config(
+                moonwalk=True,
+                moonwalk_hold="a",
+                moonwalk_tap="d",
+                moonwalk_overlap_ms=45,
+                moonwalk_jitter=0.3,
+            )
+            save_config(path, cfg)
+            loaded = load_config(path)
+            self.assertEqual(
+                (
+                    loaded.moonwalk,
+                    loaded.moonwalk_hold,
+                    loaded.moonwalk_tap,
+                    loaded.moonwalk_overlap_ms,
+                    loaded.moonwalk_jitter,
+                ),
+                (True, "a", "d", 45, 0.3),
+            )
+
+            path.write_text(
+                'moonwalk_hold = "x"\nmoonwalk_overlap_ms = 5000\nmoonwalk_jitter = 5.0\n',
+                encoding="utf-8",
+            )
+            clamped = load_config(path)
+            self.assertEqual(clamped.moonwalk_hold, "d")
+            self.assertEqual(clamped.moonwalk_overlap_ms, 400)
+            self.assertEqual(clamped.moonwalk_jitter, 0.9)
+
     def test_invalid_anchor_falls_back_to_top_right(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"

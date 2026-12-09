@@ -1,14 +1,14 @@
 ---
 status: in-development
 progress: 95
-version: "0.2.0"
+version: "0.3.0"
 tags: [overlay, kde, wayland, dead-by-daylight, gaming]
-scope: "Kleines transparentes Input-Overlay für Dead by Daylight unter KDE Wayland: WASD, E, F, Space, Shift, 1-5, Maustasten inkl. Seitentasten und Bewegungsrichtung, always-on-top, GPU-Screen-Recorder-kompatibel, mit Einstellungs-GUI."
-last_updated: "2026-10-19"
+scope: "Transparentes Input-Overlay für Dead by Daylight unter Wayland: WASD, E, F, Space, Shift, 1-5, Maustasten inkl. Seitentasten und Bewegungsrichtung, always-on-top, GPU-Recorder-kompatibel, mit Einstellungs-GUI und optionalem Moonwalk-Makro (M4+M5) über ydotoold."
+last_updated: "2026-12-09"
 next_steps:
-  - Mausklick auf das Overlay-X und Tastaturfokus im Einstellungsfenster am echten Gerät prüfen
+  - Moonwalk im echten DBD-Offline-Lauf prüfen (W-Release, Impulslänge, Rückkehr zu W)
   - gtk4-layer-shell systemweit installieren (aktuell lokaler Fallback in ~/.local/opt)
-  - optional: Tray oder globaler Shortcut zum Ein-/Ausschalten
+  - optional: Moonwalk-Schalter im Einstellungsfenster
 ---
 
 # Aktueller Stand
@@ -16,6 +16,7 @@ next_steps:
 - Einstellungs-GUI für Monitor, 9 Anker, Randabstand, Größe, Akzentfarbe, Panel-Deckkraft und Anzeige-Schalter
 - Live-Rebuild ohne Neustart, Config-Speicherung, Reset, Escape/× zum Schließen
 - evdev-Reader für Keychron V5 und YJX-Maus, inkl. Seitentasten und Bewegungsrichtung
-- 43 Unit-Tests; GUI, Ankerpositionen und GPU-Screen-Recorder-Aufnahme verifiziert
+- Moonwalk-Makro (default aus): M4+M5 bei gehaltenem W -> Eindrehen, Strafe halten, bei Release zurück zu W; Pulsdauer mit ±20 % Streuung, Injection über ydotoold
+- 55 Unit-Tests; Moonwalk-Ablauf end-to-end über ydotoold verifiziert; GUI, Ankerpositionen und GPU-Screen-Recorder-Aufnahme verifiziert
 - GitHub: https://github.com/diononline-un/dbd-input-overlay (privat)
 - Offen: echter Klick-/Tastaturtest, Systempaket

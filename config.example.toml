@@ -23,3 +23,11 @@ show_mouse = true
 # Optional device filters, matched against the evdev device name
 # keyboard_device = "Keychron"
 # mouse_device = "YJX"
+
+# Optionales Moonwalk-Makro: M4+M5 halten = ein Eindreh-Impuls, dann Strafe halten.
+# Braucht einen laufenden ydotoold (systemctl --user start ydotool.service).
+# moonwalk = true
+# moonwalk_hold = "d"
+# moonwalk_tap = "a"
+# moonwalk_overlap_ms = 35
+# moonwalk_jitter = 0.2

@@ -19,6 +19,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Klick-durchlässig bis auf das kleine X zum Beenden
 - Kein Fokusklau, kein Tray
 - Demo-Modus ohne Spiel
+- Optionales Moonwalk-Makro: M4+M5 halten, während W liegt
 - Kein Root, kein Spiel-Hook
 
 ## Voraussetzungen
@@ -145,6 +146,44 @@ CLI-Optionen überschreiben die Datei, werden aber nicht gespeichert:
 
 Die mittlere Maustaste wird als Rad-Klick im Mauscluster angezeigt.
 
+## Moonwalk-Makro (optional)
+
+Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config:
+
+1. Du läufst mit `W` (und `Shift`) und hältst `M4+M5` an der Maus.
+2. Das Spiel bekommt ein `W`-Release, damit der Vorwärtsdruck wegfällt.
+3. `D` geht runter, `A` gleichzeitig für einen kurzen Impuls ebenfalls, dann geht `A` wieder hoch.
+4. `D` bleibt gehalten, solange die Combo liegt: du läufst die Strafe (Moonwalk).
+5. Combo loslassen: `D` geht hoch, `W` wieder runter, du läufst geradeaus weiter.
+
+Wichtig: Der Schritt passiert nur, wenn `W` gehalten wird. Ohne `W` macht die Combo nichts, damit sie dich beim normalen Gehen nicht ausbremst.
+
+Die Impulslänge streut zufällig: `moonwalk_overlap_ms` (Default 35) mal `1 ± moonwalk_jitter` (Default 0.2, also 28–42 ms). Passt du die Combo öfter hintereinander an, wiederholt sich keiner der Werte exakt, wie es ein Metronom tun würde.
+
+```bash
+./run.sh --moonwalk
+./run.sh --moonwalk --moonwalk-hold a --moonwalk-tap d      # gespiegelt
+./run.sh --moonwalk --moonwalk-overlap 45 --moonwalk-jitter 0.3
+./run.sh --moonwalk --no-w-suppress                          # W bleibt liegen
+```
+
+Config:
+
+```toml
+moonwalk = true
+moonwalk_hold = "d"
+moonwalk_tap = "a"
+moonwalk_overlap_ms = 35
+moonwalk_jitter = 0.2
+```
+
+Voraussetzungen und Grenzen:
+
+- Ein laufender `ydotoold` ist Pflicht (`systemctl --user start ydotool.service`, Autostart: `systemctl --user enable ydotool.service`). Der Daemon läuft als root und schreibt nach `/dev/uinput`; direkte uinput-Writes aus dem Userspace kommen auf diesem Kernel nicht beim Spiel an.
+- Tasten laufen über das virtuelle Gerät `ydotoold virtual device`. Das Overlay selbst ignoriert virtuelle Geräte, es gibt also keine Rückkopplung.
+- Das `W`-Release wirkt, weil Spiele den letzten Tastenzustand auswerten. Wertet ein Spiel pro Gerät aus, bleibt `W` gedrückt und du läufst diagonal statt seitwärts; dann hilft nur `--no-w-suppress` oder ein echter Grab-Remapper.
+- Nach `kill -9` kann `D` auf dem virtuellen Gerät hängen. Einmal `dbd-input-overlay` neu starten, der Start räumt `W`, `A` und `D` auf.
+
 ## Warum kein fertiges Tool?
 
 - `showmethekey`: gut für Tastatur unter Wayland, aber keine Mausbewegung.
@@ -156,7 +195,9 @@ Dieses Projekt kombiniert einen schlanken evdev-Reader mit einer GTK4-Layer-Shel
 
 ## Anti-Cheat
 
-Das Programm liest ausschließlich Kernel-Eingabeereignisse und zeichnet ein separates Overlay-Fenster. Es injiziert nichts in den Spielprozess, liest keinen Spielspeicher und sendet keine Eingaben ans Spiel. Es verarbeitet nur die oben genannten Tastencodes, schreibt keine Logs und hat keine Netzwerkfunktion. Das entspricht dem üblichen Vorgehen von Streaming-Overlays. Eine Garantie für EAC-Verhalten gibt es trotzdem nicht.
+Das Overlay selbst liest ausschließlich Kernel-Eingabeereignisse und zeichnet ein separates Fenster. Es injiziert nichts in den Spielprozess, liest keinen Spielspeicher und hat keine Netzwerkfunktion. Das entspricht dem üblichen Vorgehen von Streaming-Overlays.
+
+Das optionale Moonwalk-Makro (aus per Default) ist etwas anderes: es sendet echte Tastendrücke über ydotoold an das System, genau wie ein Makro es täte. Nutze es nur offline bzw. in privaten Runden, in denen Makros erlaubt sind. In öffentlichen Runden ist das ein Verstoß gegen die DBD-Regeln, unabhängig davon, was EAC technisch erkennt. Eine Garantie gibt es in keine Richtung.
 
 ## Entwicklung
 
@@ -165,7 +206,7 @@ python -m unittest discover -s tests -v
 ./run.sh --demo
 ```
 
-Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration) ist mit 43 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
+Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 54 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
 
 ## Bekannte Grenzen
 
@@ -173,4 +214,5 @@ Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration) ist
 - Es wird ein Mauszeiger-Gerät gelesen. Bei mehreren Mäusen per `mouse_device` auswählen.
 - Kein Tray. Start und Stop erfolgen über Kommando, Anwendungsmenü oder das X im Overlay.
 - Das Einstellungsfenster erscheint in Aufnahmen, solange es offen ist.
+- Das Moonwalk-Makro hängt an einem laufenden `ydotoold` und hat keinen Schalter im Einstellungsfenster; an/aus läuft über `--moonwalk` oder die Config.
 - Direct-Scanout kann das Overlay in seltenen Fällen verdecken. Falls das passiert, DBD im randlosen Fenstermodus starten.

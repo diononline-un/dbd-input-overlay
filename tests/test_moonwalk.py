@@ -1,0 +1,152 @@
+import unittest
+
+from evdev import ecodes
+
+from dbd_overlay.moonwalk import Moonwalk
+from dbd_overlay.state import OverlayState
+
+
+class Recorder:
+    def __init__(self):
+        self.events = []
+
+    def key(self, code, value):
+        self.events.append((code, value))
+
+
+class Scheduler:
+    def __init__(self):
+        self.pending = []
+
+    def __call__(self, delay, callback):
+        self.pending.append((delay, callback))
+        return None
+
+    def fire(self):
+        due, self.pending = self.pending, []
+        for _, callback in due:
+            callback()
+
+
+class MoonwalkTests(unittest.TestCase):
+    def setUp(self):
+        self.state = OverlayState()
+        self.out = Recorder()
+        self.scheduler = Scheduler()
+        self.macro = Moonwalk(
+            self.state,
+            overlap_ms=40,
+            sink=self.out,
+            schedule=self.scheduler,
+        )
+        self.out.events.clear()  # Aufraeum-Events aus __init__
+
+    def tearDown(self):
+        self.macro.close()
+
+    def combo(self):
+        self.state.press_key("W")
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+
+    def test_needs_w_to_engage(self):
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        self.assertEqual(self.out.events, [])
+        self.assertFalse(self.macro.started)
+
+    def test_single_side_button_does_nothing(self):
+        self.combo()
+        self.state.release_button("M5")
+        self.macro.tick()
+        self.assertEqual(self.out.events, [])
+
+    def test_turn_in_then_hold(self):
+        self.combo()
+        self.macro.tick()
+        self.assertEqual(
+            self.out.events,
+            [(ecodes.KEY_W, 1), (ecodes.KEY_W, 0), (ecodes.KEY_D, 1), (ecodes.KEY_A, 1)],
+        )
+        self.assertEqual(len(self.scheduler.pending), 1)
+        delay, _ = self.scheduler.pending[0]
+        self.assertTrue(0.032 <= delay <= 0.048, delay)
+
+        self.scheduler.fire()
+        self.assertEqual(self.out.events[-1], (ecodes.KEY_A, 0))
+        self.assertTrue(self.macro.started)
+        self.assertFalse(self.macro.tap_active)
+
+    def test_release_restores_straight_run(self):
+        self.combo()
+        self.macro.tick()
+        self.scheduler.fire()
+        self.state.release_button("M4")
+        self.macro.tick()
+        self.assertEqual(
+            self.out.events[-3:],
+            [(ecodes.KEY_A, 0), (ecodes.KEY_D, 0), (ecodes.KEY_W, 1)],
+        )
+        self.assertFalse(self.macro.started)
+
+    def test_release_during_tap_closes_both(self):
+        self.combo()
+        self.macro.tick()
+        self.state.release_button("M4")
+        self.macro.tick()
+        self.assertEqual(self.out.events[-3:], [(ecodes.KEY_A, 0), (ecodes.KEY_D, 0), (ecodes.KEY_W, 1)])
+        self.assertFalse(self.macro.tap_active)
+        self.assertFalse(self.macro.started)
+
+    def test_no_w_repress_when_w_released_meanwhile(self):
+        self.combo()
+        self.macro.tick()
+        self.scheduler.fire()
+        self.state.release_key("W")
+        self.state.release_button("M5")
+        self.macro.tick()
+        self.assertEqual(self.out.events[-1], (ecodes.KEY_D, 0))
+
+    def test_retrigger_after_release(self):
+        self.combo()
+        self.macro.tick()
+        self.scheduler.fire()
+        self.state.release_button("M4")
+        self.state.release_button("M5")
+        self.macro.tick()
+        self.out.events.clear()
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        self.assertEqual(
+            self.out.events,
+            [(ecodes.KEY_W, 1), (ecodes.KEY_W, 0), (ecodes.KEY_D, 1), (ecodes.KEY_A, 1)],
+        )
+
+    def test_rejects_equal_keys(self):
+        with self.assertRaises(ValueError):
+            Moonwalk(self.state, hold="d", tap="d", sink=self.out)
+
+    def test_jitter_stays_in_range_and_varies(self):
+        self.macro.jitter = 0.2
+        durations = [self.macro.tap_duration() for _ in range(30)]
+        self.assertTrue(all(0.032 <= d <= 0.048 for d in durations), durations)
+        self.assertGreater(len(set(durations)), 1)
+
+    def test_without_jitter_duration_is_fixed(self):
+        self.macro.jitter = 0.0
+        self.assertEqual(self.macro.tap_duration(), 0.04)
+
+    def test_mirrors_state_for_overlay(self):
+        self.combo()
+        self.macro.tick()
+        self.assertTrue(self.state.is_active("D"))
+        self.assertTrue(self.state.is_active("A"))
+        self.scheduler.fire()
+        self.assertTrue(self.state.is_active("D"))
+        self.assertFalse(self.state.is_active("A"))
+
+
+if __name__ == "__main__":
+    unittest.main()

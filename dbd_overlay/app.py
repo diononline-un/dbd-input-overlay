@@ -38,6 +38,7 @@ from .config import Config, load_config, save_config  # noqa: E402
 from .demo import DemoSource  # noqa: E402
 from .devices import InputReader, discover_devices  # noqa: E402
 from .layout import SHADOW, build_layout  # noqa: E402
+from .moonwalk import Moonwalk, YdotoolSink  # noqa: E402
 from .position import ANCHORS, anchor_origin  # noqa: E402
 from .render import OverlayRenderer  # noqa: E402
 from .settings import SettingsWindow  # noqa: E402
@@ -76,6 +77,7 @@ class DbdOverlayApp:
         demo: bool = False,
         quit_after: float | None = None,
         no_settings: bool = False,
+        suppress_w: bool = True,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -83,6 +85,8 @@ class DbdOverlayApp:
         self.quit_after = quit_after
         self.no_settings = no_settings
         self.state = OverlayState()
+        self.suppress_w = suppress_w
+        self.moonwalk: Moonwalk | None = None
         self.reader: InputReader | None = None
         self.demo_source = DemoSource() if demo else None
         self.events: queue.Queue = queue.Queue()
@@ -137,6 +141,24 @@ class DbdOverlayApp:
                 mouse_hint=self.config.mouse_device,
             )
             self.reader.start()
+        if self.config.moonwalk:
+            try:
+                self.moonwalk = Moonwalk(
+                    self.state,
+                    hold=self.config.moonwalk_hold,
+                    tap=self.config.moonwalk_tap,
+                    overlap_ms=self.config.moonwalk_overlap_ms,
+                    jitter=self.config.moonwalk_jitter,
+                    suppress_w=self.suppress_w,
+                    sink=YdotoolSink(),
+                )
+                print("dbd-input-overlay: moonwalk macro armed (M4+M5 while W is held)", flush=True)
+            except OSError as exc:
+                print(
+                    "dbd-input-overlay: moonwalk disabled, ydotoold socket not usable "
+                    f"({exc}). Start it with: systemctl --user start ydotool.service",
+                    flush=True,
+                )
         self._last_tick = time.monotonic()
         GLib.timeout_add(16, self._tick)
 
@@ -415,6 +437,8 @@ class DbdOverlayApp:
         self._last_tick = now
 
         self._drain_events()
+        if self.moonwalk is not None:
+            self.moonwalk.tick()
         if self.demo_source is not None:
             self.demo_source.tick(dt, self.state)
         self.state.update(dt)
@@ -457,6 +481,9 @@ class DbdOverlayApp:
         return GLib.SOURCE_REMOVE
 
     def _on_shutdown(self, app: Gtk.Application) -> None:
+        if self.moonwalk is not None:
+            self.moonwalk.close()
+            self.moonwalk = None
         if self.reader is not None:
             self.reader.stop()
             self.reader.join(timeout=1.0)
@@ -499,6 +526,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keyboard", default="", help="Only use keyboards whose name contains this")
     parser.add_argument("--mouse", default="", help="Only use pointers whose name contains this")
     parser.add_argument("--demo", action="store_true", help="Show scripted input instead of evdev input")
+    parser.add_argument("--moonwalk", action="store_true", help="Enable M4+M5 moonwalk macro (W + Shift + side buttons)")
+    parser.add_argument("--moonwalk-hold", choices=("a", "d"), help="Strafe key held during the moonwalk")
+    parser.add_argument("--moonwalk-tap", choices=("a", "d"), help="Short counter-tap for the turn-in")
+    parser.add_argument("--moonwalk-overlap", type=int, help="Turn-in pulse length in ms, default 35")
+    parser.add_argument("--moonwalk-jitter", type=float, help="Human timing spread, 0.0 to 0.9, default 0.2")
+    parser.add_argument("--no-w-suppress", action="store_true", help="Keep W held instead of hiding it from the game")
     parser.add_argument("--quit-after", type=float, help="Quit after N seconds, useful for screenshots")
     parser.add_argument("--list-devices", action="store_true", help="List input devices and exit")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -545,6 +578,19 @@ def main(argv: list[str] | None = None) -> int:
         config.keyboard_device = args.keyboard
     if args.mouse:
         config.mouse_device = args.mouse
+    if args.moonwalk:
+        config.moonwalk = True
+    if args.moonwalk_hold:
+        config.moonwalk_hold = args.moonwalk_hold
+    if args.moonwalk_tap:
+        config.moonwalk_tap = args.moonwalk_tap
+    if args.moonwalk_overlap is not None:
+        config.moonwalk_overlap_ms = max(5, min(400, args.moonwalk_overlap))
+    if args.moonwalk_jitter is not None:
+        config.moonwalk_jitter = max(0.0, min(0.9, args.moonwalk_jitter))
+    if config.moonwalk and config.moonwalk_hold == config.moonwalk_tap:
+        print("dbd-input-overlay: moonwalk hold and tap must differ", file=sys.stderr)
+        return 2
 
     _debug("starting GTK application")
     app = DbdOverlayApp(
@@ -553,5 +599,6 @@ def main(argv: list[str] | None = None) -> int:
         demo=args.demo,
         quit_after=args.quit_after,
         no_settings=args.no_settings,
+        suppress_w=not args.no_w_suppress,
     )
     return app.run()
