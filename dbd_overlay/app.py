@@ -154,6 +154,7 @@ class DbdOverlayApp:
                     gap_ms=self.config.moonwalk_gap_ms,
                     spin=self.config.moonwalk_spin,
                     spin_ms=self.config.moonwalk_spin_ms,
+                    latch=self.config.moonwalk_latch,
                     turn=self.config.moonwalk_turn,
                     turn_ms=self.config.moonwalk_turn_ms,
                     suppress_w=self.suppress_w,
@@ -546,15 +547,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--moonwalk", action="store_true", help="Enable M4+M5 moonwalk macro (W + Shift + side buttons)")
     parser.add_argument("--moonwalk-hold", choices=("a", "d"), help="Strafe key held during the moonwalk")
     parser.add_argument("--moonwalk-tap", choices=("a", "d"), help="Short counter-tap for the turn-in")
+    parser.add_argument(
+        "--no-moonwalk-latch",
+        action="store_true",
+        help="stop as soon as M4+M5 are released instead of holding until the player taps A/D or releases W",
+    )
     parser.add_argument("--moonwalk-overlap", type=int, help="Turn-in pulse length in ms, default 35")
     parser.add_argument("--moonwalk-jitter", type=float, help="Human timing spread, 0.0 to 0.9, default 0.2")
     parser.add_argument(
         "--moonwalk-mode",
-        choices=("latch", "enter", "spam", "hold"),
+        choices=("hold", "spam", "enter"),
         help=(
-            "latch: alternate A/D until you tap A, D or W (default); "
-            "enter: WASD turn-in then alternate A/D; spam: alternate A/D while combo held; "
-            "hold: turn-in then keep strafe"
+            "hold: turn-in then keep strafe (default); spam: alternate A/D; "
+            "enter: WASD turn-in then alternate A/D"
         ),
     )
     parser.add_argument("--moonwalk-pulse", type=int, help="spam mode key hold in ms, default 100")
@@ -626,6 +631,8 @@ def main(argv: list[str] | None = None) -> int:
         config.moonwalk_jitter = max(0.0, min(0.9, args.moonwalk_jitter))
     if args.moonwalk_mode:
         config.moonwalk_mode = args.moonwalk_mode
+    if args.no_moonwalk_latch:
+        config.moonwalk_latch = False
     if args.moonwalk_pulse is not None:
         config.moonwalk_pulse_ms = max(10, min(1000, args.moonwalk_pulse))
     if args.moonwalk_gap is not None:

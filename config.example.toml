@@ -33,7 +33,8 @@ show_m5 = true
 # moonwalk_tap = "a"
 # moonwalk_overlap_ms = 35
 # moonwalk_jitter = 0.2
-# moonwalk_mode = "latch"  # latch = einmal triggern, laeuft bis eigener A/D-Druck oder W los; enter = WASD-Eindreher + Wechsel; spam = nur Wechsel; hold = Strafe halten
+# moonwalk_mode = "hold"   # hold = Eindreher + Strafe halten; spam = A/D-Wechsel; enter = WASD-Eindreher + Wechsel
+# moonwalk_latch = true    # laeuft nach dem Loslassen von M4/M5 weiter, bis eigener A/D-Druck oder W los
 # moonwalk_turn = "asd"    # Eindreher-Buchstaben, Reihenfolge = Drehrichtung ("" = aus)
 # moonwalk_turn_ms = 45    # Haltedauer je Eindreher-Schritt
 # moonwalk_pulse_ms = 100  # nur spam: Tastendauer

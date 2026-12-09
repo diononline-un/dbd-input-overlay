@@ -95,15 +95,17 @@ class Moonwalk:
         spin_ms: int = 60,
         turn: str = "asd",
         turn_ms: int = 45,
+        latch: bool = False,
         sink=None,
         schedule=None,
         rng: random.Random | None = None,
     ) -> None:
         if hold == tap:
             raise ValueError("hold and tap must differ")
-        if mode not in ("hold", "spam", "enter", "latch"):
-            raise ValueError("mode must be 'hold', 'spam', 'enter' or 'latch'")
+        if mode not in ("hold", "spam", "enter"):
+            raise ValueError("mode must be 'hold', 'spam' or 'enter'")
         self.mode = mode
+        self.latch = latch
         self.pulse = max(10, pulse_ms) / 1000.0
         self.gap = max(0, gap_ms) / 1000.0
         self.spin = spin
@@ -186,6 +188,7 @@ class Moonwalk:
 
     def start(self) -> None:
         self.started = True
+        self._combo_released = False
         wants_w_free = self.suppress_w or (self.mode == "enter" and bool(self.turn_keys))
         self.w_hidden = wants_w_free and self.state.is_active("W")
         if self.w_hidden:
@@ -193,7 +196,6 @@ class Moonwalk:
             self.w_asserted = False
         if self.mode != "hold":
             self._stop_event = threading.Event()
-            self._combo_released = False
             target = self._enter_loop if self.mode == "enter" else self._spam_loop
             self._thread = threading.Thread(target=target, name="moonwalk-spam", daemon=True)
             self._thread.start()
@@ -317,7 +319,7 @@ class Moonwalk:
             return
         if not combo:
             self._combo_released = True
-        if self.mode != "latch":
+        if not self.latch:
             if not combo:
                 self.stop()
             return

@@ -275,19 +275,22 @@ class EnterModeTests(unittest.TestCase):
 
 
 class LatchModeTests(unittest.TestCase):
-    """Latch: ein Trigger, A/D laeuft weiter, Spieler beendet es mit A, D oder W."""
+    """Latch auf hold: einmal triggern, Strafe bleibt liegen, Spieler beendet es."""
 
     def setUp(self):
         self.state = OverlayState()
         self.out = Recorder()
+        self.scheduler = Scheduler()
         self.macro = Moonwalk(
             self.state,
-            mode="latch",
-            pulse_ms=20,
-            gap_ms=2,
+            mode="hold",
+            latch=True,
+            suppress_w=False,
+            overlap_ms=20,
             turn="",
             jitter=0.0,
             sink=self.out,
+            schedule=self.scheduler,
         )
         self.out.events.clear()
 
@@ -299,26 +302,38 @@ class LatchModeTests(unittest.TestCase):
         self.state.press_button("M4")
         self.state.press_button("M5")
         self.macro.tick()
-        time.sleep(0.08)
+        self.scheduler.fire()
 
-    def test_keeps_running_after_combo_release(self):
+    def test_strafe_stays_after_combo_release(self):
         self.trigger()
         self.state.release_button("M4")
         self.state.release_button("M5")
         self.macro.tick()
         self.assertTrue(self.macro.started)
-        before = len(self.out.events)
-        time.sleep(0.1)
-        self.assertGreater(len(self.out.events), before)  # spammt weiter
+        self.assertTrue(self.state.is_active("D"))
+        self.assertEqual(self.out.events[-1], (ecodes.KEY_A, 0))
+        self.assertFalse(self.state.is_active("A"))
 
-    def test_player_a_stops_it(self):
+    def test_never_alternates(self):
         self.trigger()
         self.state.release_button("M4")
         self.state.release_button("M5")
         self.macro.tick()
+        time.sleep(0.1)
+        self.macro.tick()
+        # keine A/D-Wechsel nach dem Eindreher, nur einmal D unten und A wieder hoch
+        self.assertEqual(
+            [code for code, value in self.out.events if value],
+            [ecodes.KEY_D, ecodes.KEY_A],
+        )
+        self.assertEqual(self.out.events[-1], (ecodes.KEY_A, 0))
+
+    def test_player_a_stops_it(self):
+        self.trigger()
         self.state.press_key("A")
         self.macro.tick()
         self.assertFalse(self.macro.started)
+        self.assertFalse(self.state.is_active("D"))
 
     def test_player_d_stops_it(self):
         self.trigger()
@@ -344,12 +359,26 @@ class LatchModeTests(unittest.TestCase):
 
     def test_own_injection_does_not_stop_it(self):
         self.trigger()
-        self.state.release_button("M4")
-        self.state.release_button("M5")
-        self.macro.tick()
-        time.sleep(0.1)
         self.macro.tick()
         self.assertTrue(self.macro.started)
+
+    def test_without_latch_release_stops(self):
+        macro = Moonwalk(
+            self.state,
+            mode="hold",
+            latch=False,
+            overlap_ms=20,
+            jitter=0.0,
+            sink=self.out,
+            schedule=self.scheduler,
+        )
+        try:
+            self.trigger()
+            self.state.release_button("M4")
+            macro.tick()
+            self.assertFalse(macro.started)
+        finally:
+            macro.close()
 
     def test_stop_leaves_nothing_down(self):
         self.trigger()

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-09 — Latch auf Strafe-Halten statt A/D-Spam
+- Default zurück auf `moonwalk_mode = "hold"`: Eindreher aus `D`+`A`, danach bleibt `D` liegen — der Charakter läuft seitwärts statt auf der Stelle zu stehen
+- Latch ist jetzt eigenes Feld `moonwalk_latch` (Default an) statt eigener Modus: läuft nach dem Loslassen von `M4/M5` weiter, bis eigener `A`/`D`-Druck, `W` los oder erneutes `M4+M5`
+- `--no-moonwalk-latch` für das alte Verhalten (nur solange die Maustasten liegen)
+- Alte Configs mit `moonwalk_mode = "latch"` werden auf `hold` + Latch abgebildet
+- `spam` und `enter` bleiben als Alternativen, `spam` steht dokumentiert als „läuft eher auf der Stelle"
+- 2 Tests angepasst, 9 Latch-Tests auf `hold` umgestellt (77 gesamt); end-to-end über ydotoold: D bleibt liegen, kein Wechsel, eigenes A beendet und D geht hoch
+- Offen: im Spiel prüfen, ob 35 ms Eindreher reichen und `D` als Strafe die richtige Richtung ist
+
 ## 2026-12-09 — Latch-Modus: ein Trigger, dann läuft der Moonwalk
 - Neuer Default `moonwalk_mode = "latch"`: `M4+M5` einmal drücken startet den A/D-Wechsel, danach können beide Maustasten losgelassen werden
 - Der Wechsel läuft weiter, solange `W` liegt; ein eigener `A`- oder `D`-Druck beendet ihn, ebenso `W` loslassen oder `M4+M5` erneut
