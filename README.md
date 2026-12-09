@@ -19,7 +19,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Klick-durchlässig bis auf das kleine X zum Beenden
 - Kein Fokusklau, kein Tray
 - Demo-Modus ohne Spiel
-- Optionales Moonwalk-Makro: M4+M5 halten, während W liegt (WASD-Eindreher + A/D-Wechsel)
+- Optionales Moonwalk-Makro: M4+M5 einmal drücken, während W liegt (A/D-Wechsel läuft weiter, eigener A/D-Druck beendet ihn)
 - Kein Root, kein Spiel-Hook
 
 ## Voraussetzungen
@@ -150,46 +150,51 @@ Die mittlere Maustaste wird als Rad-Klick im Mauscluster angezeigt.
 
 ## Moonwalk-Makro (optional)
 
-Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config. Drei Modi, umschaltbar über `--moonwalk-mode`:
+Standardmäßig aus. Mit `--moonwalk` bzw. `moonwalk = true` in der Config. Vier Modi, umschaltbar über `--moonwalk-mode`:
 
-**`enter` (Default)** – WASD-Eindreher, dann A/D-Wechsel:
+**`latch` (Default)** – ein Trigger, dann hält es sich selbst:
 
-1. Du hältst `W` (und `Shift`), dann `M4+M5`.
-2. Das Makro blendet `W` für das Spiel aus und dreht die Bewegungsrichtung einmal durch: `A` → `S` → `D`, Default 45 ms je Schritt. Die nächste Taste geht runter, bevor die vorige hochgeht, damit die Drehung über die Diagonalen läuft und nicht ruckt.
-3. Ab dann wechseln sich `A` und `D` ab, Default 100 ms je Taste und 10 ms Pause (identisch zu den üblichen Razer-/AHK-Makros), solange die Combo liegt.
-4. Combo loslassen: alles hoch, `W` wird wieder gedrückt, du läufst normal weiter.
+1. Du hältst `W`, drückst einmal `M4+M5`.
+2. Das Makro wechselt `A` und `D` im Wechsel, Default 100 ms je Taste und 10 ms Pause. Die ersten Wechsel sind das Eindrehen.
+3. `M4+M5` kannst du loslassen: der Wechsel läuft weiter, solange `W` liegt. Das ist der Halte-Teil.
+4. Beenden: einmal selbst `A` oder `D` drücken, `W` loslassen, oder `M4+M5` noch einmal drücken. Beim Beenden geht alles sauber hoch.
 
-Der Eindreher ist der Teil, ohne den der Moonwalk nicht aussieht: die Bewegung muss einmal um die Kamera herum, bevor der A/D-Wechsel kommt. Er läuft über `moonwalk_turn` (Buchstaben, Default `"asd"`; andere Reihenfolge = andere Richtung, `"dsa"` dreht andersherum, `"asdw"` ist eine volle Runde) und `moonwalk_turn_ms` (Default 45 ms je Schritt). `moonwalk_turn = ""` schaltet ihn ab.
-
-Weil der Eindreher `W` braucht, blendet das Makro `W` für die Dauer des Makros aus und drückt es beim Loslassen wieder. Dein Finger bleibt auf `W` liegen, das Spiel sieht es nur kurz nicht. `Shift` wird nie angefasst.
+Eigene Tastendrücke erkennt das Makro daran, dass sie vom echten Keyboard kommen; die eigenen Injectionen laufen über das virtuelle ydotoold-Gerät. Ein eigener `A`/`D`-Druck beendet also den Spam, die Injection beendet ihn nicht.
 
 ```bash
-./run.sh --moonwalk                                   # enter: WASD-Eindreher + A/D-Wechsel
-./run.sh --moonwalk --moonwalk-turn dsa               # andersherum drehen
-./run.sh --moonwalk --moonwalk-turn asdw --moonwalk-turn-ms 60
+./run.sh --moonwalk                                   # latch, Default
 ./run.sh --moonwalk --moonwalk-pulse 130 --moonwalk-gap 1
 ./run.sh --moonwalk --moonwalk-hold a --moonwalk-tap d      # gespiegelt
 ```
 
+**`enter`** – WASD-Eindreher, dann A/D-Wechsel, solange die Combo liegt:
+
+1. `W` halten, dann `M4+M5`.
+2. Das Makro blendet `W` für das Spiel aus und dreht die Bewegungsrichtung einmal durch: `A` → `S` → `D`, Default 45 ms je Schritt. Die nächste Taste geht runter, bevor die vorige hochgeht, damit die Drehung über die Diagonalen läuft und nicht ruckt.
+3. Danach wechseln sich `A` und `D` ab.
+4. Combo loslassen: alles hoch, `W` wird wieder gedrückt.
+
+Drehrichtung und Tempo: `moonwalk_turn` (Buchstaben, Default `"asd"`; `"dsa"` dreht andersherum, `"asdw"` ist eine volle Runde) und `moonwalk_turn_ms` (Default 45 ms je Schritt). `moonwalk_turn = ""` schaltet ihn ab. Weil der Eindreher `W` braucht, blendet das Makro `W` für die Laufzeit aus und drückt es beim Loslassen wieder.
+
 **Maus-Drehung zusätzlich** (`moonwalk_spin`, Default 0 = aus): Nur wenn du beim Einstieg auch die Kamera mitdrehen willst, schickt das Makro vor dem WASD-Eindreher eine relative X-Bewegung in 8 kleinen Schritten über `moonwalk_spin_ms` (Default 60 ms).
 
 ```bash
-./run.sh --moonwalk --moonwalk-spin 400
+./run.sh --moonwalk --moonwalk-mode enter --moonwalk-spin 400
 ```
 
 Die Zahl sind REL_X-Counts, keine Grad: wie viel Grad 400 Counts sind, hängt von deiner DBD-Empfindlichkeit ab. Kalibrieren: Wert setzen, einmal auslösen, Drehung anschauen, dann `neuer Wert = alter Wert × (gewünschte Grad ÷ beobachtete Grad)`. Negativ dreht andersherum.
 
-**`spam`** – nur der A/D-Wechsel, ohne Eindreher und ohne Maus-Drehung.
+**`spam`** – nur der A/D-Wechsel, solange die Combo liegt, ohne Eindreher und ohne Latch.
 
-**`hold`** – `A` und `D` kurz gleichzeitig (der Eindreher aus der ersten Version), dann bleibt `D` dauerhaft gehalten. Für diesen Modus ist `--suppress-w` sinnvoll, sonst läufst du `W+D` diagonal.
+**`hold`** – `A` und `D` kurz gleichzeitig, dann bleibt `D` dauerhaft gehalten. Für diesen Modus ist `--suppress-w` sinnvoll, sonst läufst du `W+D` diagonal.
 
-Ohne gehaltenes `W` macht die Combo nichts. Sie bremst dich also beim normalen Gehen nicht aus.
+Ohne gehaltenes `W` startet nichts; beim `latch` beendet ein losgelassenes `W` den Spam wieder. Die Combo bremst dich beim normalen Gehen also nicht aus.
 
-Alle Dauern streuen zufällig: `moonwalk_turn_ms`, `moonwalk_pulse_ms` und `moonwalk_gap_ms` mal `1 ± moonwalk_jitter` (Default 0.2). Gemessen: Eindreher-Schritte 36–54 ms, Spam-Pulse 81–118 ms. Jeder Puls zieht neu, kein Metronom.
+Alle Dauern streuen zufällig: `moonwalk_pulse_ms`, `moonwalk_gap_ms` und `moonwalk_turn_ms` mal `1 ± moonwalk_jitter` (Default 0.2). Gemessen: Spam-Pulse 81–118 ms, Eindreher-Schritte 36–54 ms. Jeder Puls zieht neu, kein Metronom.
 
 ```toml
 moonwalk = true
-moonwalk_mode = "enter"
+moonwalk_mode = "latch"
 moonwalk_hold = "d"
 moonwalk_tap = "a"
 moonwalk_overlap_ms = 35
@@ -233,7 +238,7 @@ python -m unittest discover -s tests -v
 ./run.sh --demo
 ```
 
-Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 68 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
+Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moonwalk-Ablauf) ist mit 75 Unit-Tests abgedeckt. Overlay, Einstellungsfenster, Live-Rebuild, DBD-Vollbild und GPU Screen Recorder wurden manuell verifiziert.
 
 ## Bekannte Grenzen
 
@@ -241,5 +246,5 @@ Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moo
 - Es wird ein Mauszeiger-Gerät gelesen. Bei mehreren Mäusen per `mouse_device` auswählen.
 - Kein Tray. Start und Stop erfolgen über Kommando, Anwendungsmenü oder das X im Overlay.
 - Das Einstellungsfenster erscheint in Aufnahmen, solange es offen ist.
-- Das Moonwalk-Makro hängt an einem laufenden `ydotoold` und hat keinen Schalter im Einstellungsfenster; an/aus läuft über `--moonwalk` oder die Config. Der Eindreher ist nicht im Spiel getestet, nur die Injection selbst.
+- Das Moonwalk-Makro hängt an einem laufenden `ydotoold` und hat keinen Schalter im Einstellungsfenster; an/aus läuft über `--moonwalk` oder die Config. Weder `latch` noch die Eindreh-Varianten sind im Spiel getestet, nur die Injection selbst.
 - Direct-Scanout kann das Overlay in seltenen Fällen verdecken. Falls das passiert, DBD im randlosen Fenstermodus starten.

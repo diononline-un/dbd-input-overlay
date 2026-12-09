@@ -104,6 +104,11 @@ class OverlayState:
             return "SHIFT_L" in self._key_sources or "SHIFT_R" in self._key_sources
         return name in self._key_sources or name in self._button_sources
 
+    def is_active_excluding(self, name: str, source: str) -> bool:
+        """True, wenn die Taste von einer anderen Quelle als ``source`` kommt."""
+        sources = self._key_sources.get(name) or self._button_sources.get(name) or set()
+        return bool(sources - {source})
+
     def toggle_visible(self) -> None:
         self._visible = not self._visible
 

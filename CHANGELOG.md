@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-09 — Latch-Modus: ein Trigger, dann läuft der Moonwalk
+- Neuer Default `moonwalk_mode = "latch"`: `M4+M5` einmal drücken startet den A/D-Wechsel, danach können beide Maustasten losgelassen werden
+- Der Wechsel läuft weiter, solange `W` liegt; ein eigener `A`- oder `D`-Druck beendet ihn, ebenso `W` loslassen oder `M4+M5` erneut
+- Eigene Tastendrücke werden von den Injectionen unterschieden (`OverlayState.is_active_excluding`), die eigene Injection beendet den Spam also nicht
+- `enter`/`spam`/`hold` bleiben als Alternativen, `enter` mit WASD-Eindreher
+- 7 neue Tests (75 gesamt), Latch end-to-end über ydotoold verifiziert: Wechsel läuft nach Loslassen der Maustasten weiter, eigenes `A` stoppt, nichts bleibt hängen
+- Offen: im Spiel prüfen, ob der Wechsel schnell genug „eindreht" (dann `moonwalk_pulse_ms` senken)
+
 ## 2026-12-09 — Eindrehen per WASD statt per Maus
 - Einstieg neu: `moonwalk_turn` (Default `"asd"`) dreht die Bewegungsrichtung in Schritten durch A → S → D, `moonwalk_turn_ms` (Default 45) ist die Haltedauer je Schritt; nächste Taste geht runter, bevor die vorige hochgeht
 - `W` wird dafür automatisch für die Makro-Laufzeit ausgeblendet und beim Loslassen wieder gedrückt; `--suppress-w` gilt jetzt nur noch zusätzlich für `spam`

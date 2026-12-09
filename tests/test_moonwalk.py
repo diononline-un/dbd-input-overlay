@@ -274,6 +274,93 @@ class EnterModeTests(unittest.TestCase):
         self.assertEqual(self.out.events, [])
 
 
+class LatchModeTests(unittest.TestCase):
+    """Latch: ein Trigger, A/D laeuft weiter, Spieler beendet es mit A, D oder W."""
+
+    def setUp(self):
+        self.state = OverlayState()
+        self.out = Recorder()
+        self.macro = Moonwalk(
+            self.state,
+            mode="latch",
+            pulse_ms=20,
+            gap_ms=2,
+            turn="",
+            jitter=0.0,
+            sink=self.out,
+        )
+        self.out.events.clear()
+
+    def tearDown(self):
+        self.macro.close()
+
+    def trigger(self):
+        self.state.press_key("W")
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        time.sleep(0.08)
+
+    def test_keeps_running_after_combo_release(self):
+        self.trigger()
+        self.state.release_button("M4")
+        self.state.release_button("M5")
+        self.macro.tick()
+        self.assertTrue(self.macro.started)
+        before = len(self.out.events)
+        time.sleep(0.1)
+        self.assertGreater(len(self.out.events), before)  # spammt weiter
+
+    def test_player_a_stops_it(self):
+        self.trigger()
+        self.state.release_button("M4")
+        self.state.release_button("M5")
+        self.macro.tick()
+        self.state.press_key("A")
+        self.macro.tick()
+        self.assertFalse(self.macro.started)
+
+    def test_player_d_stops_it(self):
+        self.trigger()
+        self.state.press_key("D")
+        self.macro.tick()
+        self.assertFalse(self.macro.started)
+
+    def test_releasing_w_stops_it(self):
+        self.trigger()
+        self.state.release_key("W")
+        self.macro.tick()
+        self.assertFalse(self.macro.started)
+
+    def test_combo_again_stops_it(self):
+        self.trigger()
+        self.state.release_button("M4")
+        self.state.release_button("M5")
+        self.macro.tick()
+        self.state.press_button("M4")
+        self.state.press_button("M5")
+        self.macro.tick()
+        self.assertFalse(self.macro.started)
+
+    def test_own_injection_does_not_stop_it(self):
+        self.trigger()
+        self.state.release_button("M4")
+        self.state.release_button("M5")
+        self.macro.tick()
+        time.sleep(0.1)
+        self.macro.tick()
+        self.assertTrue(self.macro.started)
+
+    def test_stop_leaves_nothing_down(self):
+        self.trigger()
+        self.state.press_key("A")
+        self.macro.tick()
+        pressed = set()
+        for code, value in self.out.events:
+            pressed.add(code) if value else pressed.discard(code)
+        self.assertEqual(pressed, set())
+
+
 class SpamModeTests(unittest.TestCase):
     def setUp(self):
         self.state = OverlayState()

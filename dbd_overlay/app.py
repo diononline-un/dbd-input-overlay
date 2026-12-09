@@ -550,8 +550,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--moonwalk-jitter", type=float, help="Human timing spread, 0.0 to 0.9, default 0.2")
     parser.add_argument(
         "--moonwalk-mode",
-        choices=("enter", "spam", "hold"),
-        help="enter: turn-in then alternate A/D (default); spam: alternate A/D; hold: turn-in then keep strafe",
+        choices=("latch", "enter", "spam", "hold"),
+        help=(
+            "latch: alternate A/D until you tap A, D or W (default); "
+            "enter: WASD turn-in then alternate A/D; spam: alternate A/D while combo held; "
+            "hold: turn-in then keep strafe"
+        ),
     )
     parser.add_argument("--moonwalk-pulse", type=int, help="spam mode key hold in ms, default 100")
     parser.add_argument("--moonwalk-gap", type=int, help="spam mode pause in ms, default 10")

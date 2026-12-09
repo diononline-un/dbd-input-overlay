@@ -101,8 +101,8 @@ class Moonwalk:
     ) -> None:
         if hold == tap:
             raise ValueError("hold and tap must differ")
-        if mode not in ("hold", "spam", "enter"):
-            raise ValueError("mode must be 'hold', 'spam' or 'enter'")
+        if mode not in ("hold", "spam", "enter", "latch"):
+            raise ValueError("mode must be 'hold', 'spam', 'enter' or 'latch'")
         self.mode = mode
         self.pulse = max(10, pulse_ms) / 1000.0
         self.gap = max(0, gap_ms) / 1000.0
@@ -129,6 +129,7 @@ class Moonwalk:
         self._closed = False
         self._stop_event: threading.Event | None = None
         self._thread: threading.Thread | None = None
+        self._combo_released = False
         atexit.register(self.close)
         self._sanitize()
 
@@ -185,12 +186,14 @@ class Moonwalk:
 
     def start(self) -> None:
         self.started = True
-        self.w_hidden = (self.suppress_w or bool(self.turn_keys)) and self.state.is_active("W")
+        wants_w_free = self.suppress_w or (self.mode == "enter" and bool(self.turn_keys))
+        self.w_hidden = wants_w_free and self.state.is_active("W")
         if self.w_hidden:
             self._w_hide()
             self.w_asserted = False
         if self.mode != "hold":
             self._stop_event = threading.Event()
+            self._combo_released = False
             target = self._enter_loop if self.mode == "enter" else self._spam_loop
             self._thread = threading.Thread(target=target, name="moonwalk-spam", daemon=True)
             self._thread.start()
@@ -309,8 +312,26 @@ class Moonwalk:
         combo = self.state.is_active("M4") and self.state.is_active("M5")
         if combo and not self.started and self.state.is_active("W"):
             self.start()
-        elif not combo and self.started:
+            return
+        if not self.started:
+            return
+        if not combo:
+            self._combo_released = True
+        if self.mode != "latch":
+            if not combo:
+                self.stop()
+            return
+        # latch: einmal getriggert, laeuft weiter, bis der Spieler eingreift
+        if combo and self._combo_released:
             self.stop()
+        elif not self.state.is_active("W"):
+            self.stop()
+        elif self._player_broke_in():
+            self.stop()
+
+    def _player_broke_in(self) -> bool:
+        """Eigene A/D-Taste des Spielers beendet den Latch (Injection zaehlt nicht)."""
+        return self.state.is_active_excluding("A", SOURCE) or self.state.is_active_excluding("D", SOURCE)
 
     def close(self) -> None:
         if self._closed:

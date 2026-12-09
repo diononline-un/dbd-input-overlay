@@ -28,7 +28,7 @@ class Config:
     moonwalk_tap: str = "a"
     moonwalk_overlap_ms: int = 35
     moonwalk_jitter: float = 0.2
-    moonwalk_mode: str = "enter"
+    moonwalk_mode: str = "latch"
     moonwalk_pulse_ms: int = 100
     moonwalk_gap_ms: int = 10
     moonwalk_suppress_w: bool = False
@@ -89,7 +89,12 @@ def load_config(path: Path) -> Config:
         cfg.moonwalk_overlap_ms = max(5, min(400, int(data["moonwalk_overlap_ms"])))
     if "moonwalk_jitter" in data:
         cfg.moonwalk_jitter = _clamp(float(data["moonwalk_jitter"]), 0.0, 0.9)
-    if "moonwalk_mode" in data and str(data["moonwalk_mode"]).lower() in ("hold", "spam", "enter"):
+    if "moonwalk_mode" in data and str(data["moonwalk_mode"]).lower() in (
+        "hold",
+        "spam",
+        "enter",
+        "latch",
+    ):
         cfg.moonwalk_mode = str(data["moonwalk_mode"]).lower()
     if "moonwalk_pulse_ms" in data:
         cfg.moonwalk_pulse_ms = max(10, min(1000, int(data["moonwalk_pulse_ms"])))

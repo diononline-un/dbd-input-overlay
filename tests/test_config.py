@@ -84,7 +84,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(clamped.moonwalk_hold, "d")
             self.assertEqual(clamped.moonwalk_overlap_ms, 400)
             self.assertEqual(clamped.moonwalk_jitter, 0.9)
-            self.assertEqual(clamped.moonwalk_mode, "enter")
+            self.assertEqual(clamped.moonwalk_mode, "latch")
 
     def test_invalid_anchor_falls_back_to_top_right(self):
         with tempfile.TemporaryDirectory() as tmp:
