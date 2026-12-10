@@ -19,6 +19,8 @@ class Config:
     font: str = "Sans"
     show_numbers: bool = True
     show_mouse: bool = True
+    show_m4: bool = True
+    show_m5: bool = True
     mouse_device: str = ""
     keyboard_device: str = ""
 
@@ -56,6 +58,10 @@ def load_config(path: Path) -> Config:
         cfg.show_numbers = bool(data["show_numbers"])
     if "show_mouse" in data:
         cfg.show_mouse = bool(data["show_mouse"])
+    if "show_m4" in data:
+        cfg.show_m4 = bool(data["show_m4"])
+    if "show_m5" in data:
+        cfg.show_m5 = bool(data["show_m5"])
     if "mouse_device" in data:
         cfg.mouse_device = str(data["mouse_device"])
     if "keyboard_device" in data:
@@ -75,6 +81,8 @@ def save_config(path: Path, cfg: Config) -> None:
         f"font = {json.dumps(cfg.font)}",
         f"show_numbers = {str(cfg.show_numbers).lower()}",
         f"show_mouse = {str(cfg.show_mouse).lower()}",
+        f"show_m4 = {str(cfg.show_m4).lower()}",
+        f"show_m5 = {str(cfg.show_m5).lower()}",
         f"mouse_device = {json.dumps(cfg.mouse_device)}",
         f"keyboard_device = {json.dumps(cfg.keyboard_device)}",
     ]

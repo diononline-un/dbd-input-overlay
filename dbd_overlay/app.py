@@ -146,8 +146,16 @@ class DbdOverlayApp:
             return False
 
         self._install_overlay_css(display)
-        base_layout = build_layout(1.0, self.config.show_numbers, self.config.show_mouse)
-        scaled_layout = build_layout(self.config.scale, self.config.show_numbers, self.config.show_mouse)
+        base_layout = build_layout(
+            1.0, self.config.show_numbers, self.config.show_mouse, self.config.show_m4, self.config.show_m5
+        )
+        scaled_layout = build_layout(
+            self.config.scale,
+            self.config.show_numbers,
+            self.config.show_mouse,
+            self.config.show_m4,
+            self.config.show_m5,
+        )
         window_width = int(round(scaled_layout.window_width))
         window_height = int(round(scaled_layout.window_height))
 
@@ -495,6 +503,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--accent", help="Pressed-key accent color, for example #c2414b")
     parser.add_argument("--no-numbers", action="store_true", help="Hide the 1-5 row")
     parser.add_argument("--no-mouse", action="store_true", help="Hide the mouse cluster")
+    parser.add_argument("--no-m4", action="store_true", help="Hide the M4 button in the mouse cluster")
+    parser.add_argument("--no-m5", action="store_true", help="Hide the M5 button in the mouse cluster")
     parser.add_argument("--no-settings", action="store_true", help="Start the overlay without the settings window")
     parser.add_argument("--keyboard", default="", help="Only use keyboards whose name contains this")
     parser.add_argument("--mouse", default="", help="Only use pointers whose name contains this")
@@ -541,6 +551,10 @@ def main(argv: list[str] | None = None) -> int:
         config.show_numbers = False
     if args.no_mouse:
         config.show_mouse = False
+    if args.no_m4:
+        config.show_m4 = False
+    if args.no_m5:
+        config.show_m5 = False
     if args.keyboard:
         config.keyboard_device = args.keyboard
     if args.mouse:

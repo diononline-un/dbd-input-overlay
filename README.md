@@ -74,7 +74,7 @@ Im Einstellungsfenster beendet der Knopf „Beenden“ die App komplett.
 - Position: 3x3-Raster mit neun Ankern, plus Randabstand
 - Größe: Scale von 0.6 bis 2.0
 - Farbe: zehn Presets oder freier Hex-Wert, plus Panel-Deckkraft
-- Anzeige: Zahlenreihe und Mauscluster ein- oder ausblenden
+- Anzeige: Zahlenreihe und Mauscluster ein- oder ausblenden, dazu M4 und M5 einzeln
 
 Änderungen werden live übernommen und automatisch in `~/.config/dbd-input-overlay/config.toml` gespeichert. Das Einstellungsfenster liegt als Layer-Shell-Fläche über dem Spiel und erscheint deshalb auch in Aufnahmen, solange es offen ist.
 
@@ -114,6 +114,8 @@ accent = "#c2414b"
 font = "Sans"
 show_numbers = true
 show_mouse = true
+show_m4 = true
+show_m5 = true
 
 # Optional: Gerät per Namensausschnitt festnageln
 # keyboard_device = "Keychron"
@@ -130,7 +132,7 @@ CLI-Optionen überschreiben die Datei, werden aber nicht gespeichert:
 ./run.sh --list-devices
 ```
 
-`--panel-alpha 0.0` zeigt nur noch die Keycaps ohne Karte. `--no-mouse` blendet den Mauscluster aus.
+`--panel-alpha 0.0` zeigt nur noch die Keycaps ohne Karte. `--no-mouse` blendet den Mauscluster aus, `--no-m4` und `--no-m5` nur die jeweilige Seitentaste. Das Ausblenden betrifft nur die Anzeige, das Moonwalk-Makro reagiert weiter auf beide Tasten.
 
 ## Tasten-Mapping
 

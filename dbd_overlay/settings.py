@@ -63,6 +63,7 @@ class SettingsWindow:
         self.on_quit = on_quit
         self.monitor_names = monitor_names
         self._updating = False
+        self._switches: dict[str, Gtk.Switch] = {}
         self._anchor_buttons: dict[str, Gtk.ToggleButton] = {}
         self._swatch_buttons: list[tuple[str, Gtk.Button]] = []
 
@@ -264,8 +265,10 @@ class SettingsWindow:
         content.append(alpha_box)
 
         content.append(self._section("Anzeige"))
-        content.append(self._switch_row("Zahlenreihe 1-5", "numbers"))
-        content.append(self._switch_row("Mauscluster", "mouse"))
+        content.append(self._switch_row("Zahlenreihe 1-5", "show_numbers"))
+        content.append(self._switch_row("Mauscluster", "show_mouse"))
+        content.append(self._switch_row("Seitentaste M4", "show_m4"))
+        content.append(self._switch_row("Seitentaste M5", "show_m5"))
 
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.status = Gtk.Label(label="Änderungen werden automatisch gespeichert.", xalign=0)
@@ -298,10 +301,7 @@ class SettingsWindow:
         switch.connect("notify::active", self._on_switch_changed, field, switch)
         row.append(label)
         row.append(switch)
-        if field == "numbers":
-            self.numbers_switch = switch
-        else:
-            self.mouse_switch = switch
+        self._switches[field] = switch
         return row
 
     def _monitor_labels(self) -> list[str]:
@@ -348,8 +348,8 @@ class SettingsWindow:
             self.margin_scale.set_value(self.config.margin)
             self.scale_scale.set_value(self.config.scale)
             self.alpha_scale.set_value(round(self.config.panel_alpha * 100))
-            self.numbers_switch.set_active(self.config.show_numbers)
-            self.mouse_switch.set_active(self.config.show_mouse)
+            for field, switch in self._switches.items():
+                switch.set_active(getattr(self.config, field))
             self.hex_entry.set_text(self.config.accent)
             self._select_swatch(self.config.accent)
         finally:
@@ -438,6 +438,8 @@ class SettingsWindow:
             "font",
             "show_numbers",
             "show_mouse",
+            "show_m4",
+            "show_m5",
             "mouse_device",
             "keyboard_device",
         ):
