@@ -20,6 +20,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Kein Fokusklau, kein Tray
 - Demo-Modus ohne Spiel
 - Optionales Moonwalk-Makro: M4+M5 einmal drücken, während W liegt (Eindrehen + Strafe halten, läuft nach Loslassen weiter, eigener A/D-Druck beendet es)
+- Optionaler A/D-Timing-Assistent: M4 halten, Tastatur wird gegriffen, deine A/D werden zu sauberen Pulsen geformt, alles andere geht 1:1 durch
 - Kein Root, kein Spiel-Hook
 
 ## Voraussetzungen
@@ -211,6 +212,42 @@ Voraussetzungen und Grenzen:
 - `W` ausblenden funktioniert über ein Down/Up-Paar (ydotoold verwirft ein Release ohne vorheriges Down). Das wirkt, weil Spiele den letzten Tastenzustand auswerten; wertet ein Spiel pro Gerät aus, bleibt `W` liegen. Der Eindreher blendet `W` automatisch aus, `--suppress-w` macht dasselbe zusätzlich für `spam`.
 - Nach `kill -9` kann `A` oder `D` auf dem virtuellen Gerät hängen. Einmal `dbd-input-overlay` neu starten, der Start räumt `W`, `A` und `D` auf.
 
+## A/D-Timing-Assistent (optional, experimentell)
+
+Standardmäßig aus. An: `--assist` bzw. `assist = true`. Braucht einen laufenden `ydotoold`.
+
+Idee: du spielst selbst, der Assistent begradigt nur dein Timing. Solange du `M4` hältst:
+
+1. Das Overlay **greift deine Tastatur** (`EVIOCGRAB` auf dem Gerät, das das Spiel liest).
+2. Deine `A`/`D`-Tasten kommen nicht mehr roh beim Spiel an, sondern als saubere Pulse: feste Haltedauer (`assist_pulse_ms`, Default 100 ms, ±15 % Streuung), keine Überlappung (die Gegen-Taste beendet den laufenden Puls sofort), keine Doppeltipps.
+3. Alles andere — `W`, `S`, `Shift`, `E`, `F`, `Space`, Zahlen — geht 1:1 durch.
+4. `M4` loslassen: Grab weg, deine Tasten laufen wieder direkt, nichts bleibt hängen.
+
+Du entscheidest also weiter, *welche* Taste *wann* kommt, und drehst selbst ein. Der Assistent räumt nur die schlechten Timings auf.
+
+```bash
+./run.sh --assist
+./run.sh --assist --assist-pulse 120
+```
+
+```toml
+assist = true
+assist_pulse_ms = 100
+```
+
+Was auf dieser Maschine dahintersteckt (gemessen):
+
+- Die physikalischen Keychron-Knoten sind durch die Diktier-App (`handy`) gegriffen und liefern keine Events. Lesbar ist das `handy-keys passthrough`-Gerät — das ist auch das Gerät, das das Spiel sieht.
+- Genau dieses Passthrough-Gerät lässt sich greifen; belegte Geräte werden übersprungen.
+- Ein `kill -9` gibt den Grab frei (Kernel räumt ihn beim Prozessende ab), die Tastatur ist danach sofort wieder da.
+- Fällt `ydotoold` weg, hebt der Assistent den Grab sofort selbst auf.
+
+Grenzen, ehrlich:
+
+- Der Spielzustand ist von außen nicht messbar. Der Assistent garantiert sauberes Timing, nicht „du bist im Moonwalk". Zu schnell, zu langsam oder gar nicht getippt wird nicht erfunden.
+- Solange `M4` liegt, laufen **alle** Tasten über ydotoold (1–2 ms Extra-Latenz). Das betrifft auch Tippen außerhalb des Spiels, absichtlich nur so lange wie du `M4` hältst.
+- Nicht mit dem Moonwalk-Makro kombinieren, beide schreiben `A`/`D`.
+
 ## Warum kein fertiges Tool?
 
 - `showmethekey`: gut für Tastatur unter Wayland, aber keine Mausbewegung.
@@ -241,5 +278,5 @@ Die Kernlogik (Tastenzustand, Geräte-Mapping, Layout, Anker, Konfiguration, Moo
 - Es wird ein Mauszeiger-Gerät gelesen. Bei mehreren Mäusen per `mouse_device` auswählen.
 - Kein Tray. Start und Stop erfolgen über Kommando, Anwendungsmenü oder das X im Overlay.
 - Das Einstellungsfenster erscheint in Aufnahmen, solange es offen ist.
-- Das Moonwalk-Makro hängt an einem laufenden `ydotoold` und hat keinen Schalter im Einstellungsfenster; an/aus läuft über `--moonwalk` oder die Config. Weder `latch` noch die Eindreh-Varianten sind im Spiel getestet, nur die Injection selbst.
+- Assist und Moonwalk-Makro hängen an einem laufenden `ydotoold` und hat keinen Schalter im Einstellungsfenster; an/aus läuft über `--moonwalk` oder die Config. Weder `latch` noch die Eindreh-Varianten sind im Spiel getestet, nur die Injection selbst.
 - Direct-Scanout kann das Overlay in seltenen Fällen verdecken. Falls das passiert, DBD im randlosen Fenstermodus starten.

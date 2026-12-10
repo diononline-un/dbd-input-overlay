@@ -113,11 +113,13 @@ class InputReader(threading.Thread):
         events: queue.Queue,
         keyboard_hint: str = "",
         mouse_hint: str = "",
+        assist=None,
     ) -> None:
         super().__init__(name="evdev-reader", daemon=True)
         self.events = events
         self.keyboard_hint = keyboard_hint
         self.mouse_hint = mouse_hint
+        self.assist = assist
         self._stop = threading.Event()
         self._selector: selectors.BaseSelector | None = None
         self._selection: DeviceSelection | None = None
@@ -142,6 +144,7 @@ class InputReader(threading.Thread):
                 device = key.data
                 try:
                     for event in device.read():
+                        self._handle_assist(device, event)
                         action = decode_event(event)
                         if action is not None:
                             self.events.put((device.path, action))
@@ -161,12 +164,35 @@ class InputReader(threading.Thread):
 
     def stop(self) -> None:
         self._stop.set()
+        if self.assist is not None:
+            self.assist.release()
+
+    def _handle_assist(self, device, event) -> None:
+        """M4 schaltet den Assist; gegriffene Tastatur laeuft durch ihn."""
+        assist = self.assist
+        if assist is None or event.type != ecodes.EV_KEY:
+            return
+        selection = self._selection
+        if selection is None:
+            return
+        pointer = selection.pointer
+        if pointer is not None and device.path == pointer.path:
+            if event.code == ecodes.BTN_SIDE:
+                if event.value == 1:
+                    assist.engage(selection.keyboards)
+                elif event.value == 0:
+                    assist.release()
+            return
+        if assist.active and any(device.path == held.path for held in assist.devices):
+            assist.feed(event)
 
     def _maybe_rebuild(self) -> None:
         if self._selector is None:
             self._rebuild()
 
     def _rebuild(self) -> None:
+        if self.assist is not None:
+            self.assist.release()
         if self._selector is not None:
             self._selector.close()
             self._selector = None

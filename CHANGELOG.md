@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10 — A/D-Timing-Assistent (Grab + Shaper)
+- Neuer optionaler Assist (`--assist`, `assist = true`): solange `M4` liegt, greift das Overlay die Tastatur und schickt alle Tasten über ydotoold zurück
+- `A`/`D` werden zu festen Pulsen geformt (`assist_pulse_ms`, Default 100 ms, ±15 %), Gegen-Taste beendet den laufenden Puls, Doppeltipps und Überlappung fallen weg; alle anderen Tasten 1:1 durch
+- M4 los = Grab weg; ydotoold-Fehler oder Busy-Geräte werden abgefangen, `kill -9` gibt den Grab über den Kernel frei
+- Spike-Ergebnis: physikalische Keychron-Knoten sind von `handy` gegriffen (EBUSY), nur das `handy-keys passthrough`-Gerät trägt Tasten und lässt sich greifen
+- 16 neue Tests (94 gesamt), end-to-end über ydotoold verifiziert: W roh durchgereicht, A/D als Pulse, Gegen-Taste beendet sofort, Grab danach wieder frei
+- Nicht zusammen mit dem Moonwalk-Makro nutzen (beide schreiben A/D); Warnung beim Start
+
 ## 2026-12-09 — Latch auf Strafe-Halten statt A/D-Spam
 - Default zurück auf `moonwalk_mode = "hold"`: Eindreher aus `D`+`A`, danach bleibt `D` liegen — der Charakter läuft seitwärts statt auf der Stelle zu stehen
 - Latch ist jetzt eigenes Feld `moonwalk_latch` (Default an) statt eigener Modus: läuft nach dem Loslassen von `M4/M5` weiter, bis eigener `A`/`D`-Druck, `W` los oder erneutes `M4+M5`

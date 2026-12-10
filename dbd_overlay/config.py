@@ -23,6 +23,8 @@ class Config:
     show_m5: bool = True
     mouse_device: str = ""
     keyboard_device: str = ""
+    assist: bool = False
+    assist_pulse_ms: int = 100
     moonwalk: bool = False
     moonwalk_hold: str = "d"
     moonwalk_tap: str = "a"
@@ -80,6 +82,10 @@ def load_config(path: Path) -> Config:
         cfg.mouse_device = str(data["mouse_device"])
     if "keyboard_device" in data:
         cfg.keyboard_device = str(data["keyboard_device"])
+    if "assist" in data:
+        cfg.assist = bool(data["assist"])
+    if "assist_pulse_ms" in data:
+        cfg.assist_pulse_ms = max(10, min(400, int(data["assist_pulse_ms"])))
     if "moonwalk" in data:
         cfg.moonwalk = bool(data["moonwalk"])
     if "moonwalk_hold" in data and str(data["moonwalk_hold"]).lower() in ("a", "d"):
@@ -133,6 +139,8 @@ def save_config(path: Path, cfg: Config) -> None:
         f"show_m5 = {str(cfg.show_m5).lower()}",
         f"mouse_device = {json.dumps(cfg.mouse_device)}",
         f"keyboard_device = {json.dumps(cfg.keyboard_device)}",
+        f"assist = {str(cfg.assist).lower()}",
+        f"assist_pulse_ms = {cfg.assist_pulse_ms}",
         f"moonwalk = {str(cfg.moonwalk).lower()}",
         f"moonwalk_hold = {json.dumps(cfg.moonwalk_hold)}",
         f"moonwalk_tap = {json.dumps(cfg.moonwalk_tap)}",

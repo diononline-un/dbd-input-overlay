@@ -36,6 +36,7 @@ from . import __version__  # noqa: E402
 from .colors import parse_hex_color  # noqa: E402
 from .config import Config, load_config, save_config  # noqa: E402
 from .demo import DemoSource  # noqa: E402
+from .assist import KeyboardAssist
 from .devices import InputReader, discover_devices  # noqa: E402
 from .layout import SHADOW, build_layout  # noqa: E402
 from .moonwalk import Moonwalk, YdotoolSink  # noqa: E402
@@ -87,6 +88,7 @@ class DbdOverlayApp:
         self.state = OverlayState()
         self.suppress_w = suppress_w
         self.moonwalk: Moonwalk | None = None
+        self.assist: KeyboardAssist | None = None
         self.reader: InputReader | None = None
         self.demo_source = DemoSource() if demo else None
         self.events: queue.Queue = queue.Queue()
@@ -134,11 +136,31 @@ class DbdOverlayApp:
         if self._runtime_started:
             return
         self._runtime_started = True
+        if self.config.assist and not self.demo:
+            try:
+                self.assist = KeyboardAssist(
+                    sink=YdotoolSink(),
+                    pulse_ms=self.config.assist_pulse_ms,
+                )
+                print("dbd-input-overlay: assist armed (hold M4 to shape A/D)", flush=True)
+            except OSError as exc:
+                print(
+                    "dbd-input-overlay: assist disabled, ydotoold socket not usable "
+                    f"({exc}). Start it with: systemctl --user start ydotool.service",
+                    flush=True,
+                )
+        if self.config.moonwalk and self.config.assist:
+            print(
+                "dbd-input-overlay: assist and moonwalk both on, they both write A/D; "
+                "use one of them",
+                flush=True,
+            )
         if not self.demo:
             self.reader = InputReader(
                 self.events,
                 keyboard_hint=self.config.keyboard_device,
                 mouse_hint=self.config.mouse_device,
+                assist=self.assist,
             )
             self.reader.start()
         if self.config.moonwalk:
@@ -545,6 +567,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mouse", default="", help="Only use pointers whose name contains this")
     parser.add_argument("--demo", action="store_true", help="Show scripted input instead of evdev input")
     parser.add_argument("--moonwalk", action="store_true", help="Enable M4+M5 moonwalk macro (W + Shift + side buttons)")
+    parser.add_argument(
+        "--assist",
+        action="store_true",
+        help="Hold M4 to grab the keyboard and shape A/D into clean pulses (needs ydotoold)",
+    )
+    parser.add_argument("--assist-pulse", type=int, help="shaped A/D key hold in ms, default 100")
     parser.add_argument("--moonwalk-hold", choices=("a", "d"), help="Strafe key held during the moonwalk")
     parser.add_argument("--moonwalk-tap", choices=("a", "d"), help="Short counter-tap for the turn-in")
     parser.add_argument(
@@ -609,6 +637,10 @@ def main(argv: list[str] | None = None) -> int:
         config.accent = args.accent
     if args.no_numbers:
         config.show_numbers = False
+    if args.assist:
+        config.assist = True
+    if args.assist_pulse is not None:
+        config.assist_pulse_ms = max(10, min(400, args.assist_pulse))
     if args.no_mouse:
         config.show_mouse = False
     if args.no_m4:

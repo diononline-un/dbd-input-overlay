@@ -26,6 +26,11 @@ show_m5 = true
 # keyboard_device = "Keychron"
 # mouse_device = "YJX"
 
+# Optionaler A/D-Timing-Assistent: M4 halten greift die Tastatur und formt A/D zu Pulsen.
+# Braucht einen laufenden ydotoold. Nicht zusammen mit dem Moonwalk-Makro nutzen.
+# assist = true
+# assist_pulse_ms = 100
+
 # Optionales Moonwalk-Makro: M4+M5 halten (waehrend W liegt) = WASD-Eindreher, dann A/D-Wechsel.
 # Braucht einen laufenden ydotoold (systemctl --user start ydotool.service).
 # moonwalk = true
