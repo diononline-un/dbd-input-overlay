@@ -5,6 +5,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .chase import F_KEYS
+from .history import DEFAULT_API_URL, PALETTES
 from .position import ANCHORS
 
 
@@ -23,6 +25,23 @@ class Config:
     show_m5: bool = True
     mouse_device: str = ""
     keyboard_device: str = ""
+    show_history: bool = False
+    history_anchor: str = "top-left"
+    history_scale: float = 1.0
+    history_margin: int = 16
+    history_limit: int = 20
+    history_palette: str = "website"
+    history_header: bool = False
+    history_api_url: str = DEFAULT_API_URL
+    show_chase: bool = False
+    chase_anchor: str = "top-right"
+    chase_scale: float = 1.0
+    chase_margin: int = 16
+    chase_limit: int = 5
+    chase_stats: bool = True
+    chase_toggle_key: str = "F1"
+    chase_cancel_key: str = "F2"
+    chase_reset_key: str = "F3"
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -66,6 +85,48 @@ def load_config(path: Path) -> Config:
         cfg.mouse_device = str(data["mouse_device"])
     if "keyboard_device" in data:
         cfg.keyboard_device = str(data["keyboard_device"])
+    if "show_history" in data:
+        cfg.show_history = bool(data["show_history"])
+    if "history_anchor" in data:
+        history_anchor = str(data["history_anchor"])
+        cfg.history_anchor = history_anchor if history_anchor in ANCHORS else "top-left"
+    if "history_scale" in data:
+        cfg.history_scale = _clamp(float(data["history_scale"]), 0.6, 2.0)
+    if "history_margin" in data:
+        cfg.history_margin = max(0, int(data["history_margin"]))
+    if "history_limit" in data:
+        cfg.history_limit = int(_clamp(int(data["history_limit"]), 5, 45))
+    if "history_palette" in data:
+        palette = str(data["history_palette"])
+        cfg.history_palette = palette if palette in PALETTES else "website"
+    if "history_header" in data:
+        cfg.history_header = bool(data["history_header"])
+    if "history_api_url" in data:
+        api_url = str(data["history_api_url"]).strip()
+        if api_url:
+            cfg.history_api_url = api_url
+    if "show_chase" in data:
+        cfg.show_chase = bool(data["show_chase"])
+    if "chase_anchor" in data:
+        chase_anchor = str(data["chase_anchor"])
+        cfg.chase_anchor = chase_anchor if chase_anchor in ANCHORS else "top-right"
+    if "chase_scale" in data:
+        cfg.chase_scale = _clamp(float(data["chase_scale"]), 0.6, 2.0)
+    if "chase_margin" in data:
+        cfg.chase_margin = max(0, int(data["chase_margin"]))
+    if "chase_limit" in data:
+        cfg.chase_limit = int(_clamp(int(data["chase_limit"]), 1, 15))
+    if "chase_stats" in data:
+        cfg.chase_stats = bool(data["chase_stats"])
+    if "chase_toggle_key" in data:
+        key = str(data["chase_toggle_key"]).upper()
+        cfg.chase_toggle_key = key if key in F_KEYS else "F1"
+    if "chase_cancel_key" in data:
+        key = str(data["chase_cancel_key"]).upper()
+        cfg.chase_cancel_key = key if key in F_KEYS else "F2"
+    if "chase_reset_key" in data:
+        key = str(data["chase_reset_key"]).upper()
+        cfg.chase_reset_key = key if key in F_KEYS else "F3"
     return cfg
 
 
@@ -85,6 +146,23 @@ def save_config(path: Path, cfg: Config) -> None:
         f"show_m5 = {str(cfg.show_m5).lower()}",
         f"mouse_device = {json.dumps(cfg.mouse_device)}",
         f"keyboard_device = {json.dumps(cfg.keyboard_device)}",
+        f"show_history = {str(cfg.show_history).lower()}",
+        f"history_anchor = {json.dumps(cfg.history_anchor)}",
+        f"history_scale = {cfg.history_scale:g}",
+        f"history_margin = {cfg.history_margin}",
+        f"history_limit = {cfg.history_limit}",
+        f"history_palette = {json.dumps(cfg.history_palette)}",
+        f"history_header = {str(cfg.history_header).lower()}",
+        f"history_api_url = {json.dumps(cfg.history_api_url)}",
+        f"show_chase = {str(cfg.show_chase).lower()}",
+        f"chase_anchor = {json.dumps(cfg.chase_anchor)}",
+        f"chase_scale = {cfg.chase_scale:g}",
+        f"chase_margin = {cfg.chase_margin}",
+        f"chase_limit = {cfg.chase_limit}",
+        f"chase_stats = {str(cfg.chase_stats).lower()}",
+        f"chase_toggle_key = {json.dumps(cfg.chase_toggle_key)}",
+        f"chase_cancel_key = {json.dumps(cfg.chase_cancel_key)}",
+        f"chase_reset_key = {json.dumps(cfg.chase_reset_key)}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")

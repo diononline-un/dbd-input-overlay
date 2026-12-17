@@ -22,6 +22,27 @@ show_mouse = true
 show_m4 = true
 show_m5 = true
 
+# Optional Entity Tracker match-history overlay (API token is stored in the system keyring)
+show_history = false
+history_anchor = "top-left"
+history_scale = 1.0
+history_margin = 16
+history_limit = 20
+history_palette = "website" # website, mono, cvd
+history_header = false
+history_api_url = "https://api.entity-tracker.com"
+
+# Optional manual Chase Timer overlay controlled via global F-keys
+show_chase = false
+chase_anchor = "top-right"
+chase_scale = 1.0
+chase_margin = 16
+chase_limit = 5
+chase_stats = true
+chase_toggle_key = "F1"
+chase_cancel_key = "F2"
+chase_reset_key = "F3"
+
 # Optional device filters, matched against the evdev device name
 # keyboard_device = "Keychron"
 # mouse_device = "YJX"

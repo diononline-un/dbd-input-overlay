@@ -1,6 +1,7 @@
 import unittest
 
-from dbd_overlay.layout import build_layout
+from dbd_overlay.history import HistoryCell
+from dbd_overlay.layout import build_chase_layout, build_history_layout, build_layout
 
 
 class LayoutTests(unittest.TestCase):
@@ -65,6 +66,40 @@ class LayoutTests(unittest.TestCase):
         without = build_layout(scale=1.0, show_numbers=True, show_mouse=False)
 
         self.assertLess(without.window_width, with_mouse.window_width)
+
+    def test_history_layout_places_day_dividers_and_fits_card(self):
+        cells = [
+            HistoryCell("m1", "survivor", "win", (2026, 12, 17)),
+            HistoryCell("m2", "survivor", "loss", (2026, 12, 17)),
+            HistoryCell("m3", "killer", "draw", (2026, 12, 16)),
+        ]
+        plain = build_history_layout(cells, scale=1.0, show_header=False)
+        with_head = build_history_layout(cells, scale=1.0, show_header=True)
+
+        self.assertEqual(len(plain.cells), 3)
+        self.assertEqual(len(plain.dividers), 1)
+        self.assertGreater(plain.dividers[0], plain.cells[1].x + plain.cells[1].w)
+        self.assertLess(plain.dividers[0], plain.cells[2].x)
+        self.assertIsNone(plain.header_y)
+        self.assertIsNotNone(with_head.header_y)
+        self.assertGreater(with_head.card_height, plain.card_height)
+        for rect in plain.cells:
+            self.assertLessEqual(rect.x + rect.w, plain.card_width)
+            self.assertLessEqual(rect.y + rect.h, plain.card_height)
+
+    def test_chase_layout_scales_and_fits_chips(self):
+        empty = build_chase_layout(chip_count=0, scale=1.0, show_info=True)
+        full = build_chase_layout(chip_count=6, scale=1.0, show_info=True)
+        compact = build_chase_layout(chip_count=3, scale=1.0, show_info=False)
+
+        self.assertEqual(len(empty.chips), 0)
+        self.assertEqual(len(full.chips), 6)
+        self.assertIsNone(compact.info_rect)
+        self.assertGreater(full.card_height, empty.card_height)
+        self.assertGreater(full.card_width, empty.card_width)
+        for rect in full.chips:
+            self.assertLessEqual(rect.x + rect.w, full.card_width)
+            self.assertLessEqual(rect.y + rect.h, full.card_height)
 
 
 if __name__ == "__main__":

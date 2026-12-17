@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+
+from .history import HistoryCell
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,32 @@ class Layout:
     close_button: Rect
 
 
+@dataclass(frozen=True)
+class HistoryLayout:
+    scale: float
+    card_width: float
+    card_height: float
+    window_width: float
+    window_height: float
+    cells: tuple[Rect, ...]
+    dividers: tuple[float, ...]
+    cell_y: float
+    cell_size: float
+    header_y: float | None
+
+
+@dataclass(frozen=True)
+class ChaseLayout:
+    scale: float
+    card_width: float
+    card_height: float
+    window_width: float
+    window_height: float
+    timer_rect: Rect
+    info_rect: Rect | None
+    chips: tuple[Rect, ...]
+
+
 PAD = 10.0
 KEY = 20.0
 GAP = 4.0
@@ -38,6 +67,25 @@ SPACE_W = 54.0
 MOUSE_W = 48.0
 MOUSE_GAP = 10.0
 SHADOW = 6.0
+
+HIST_PAD_X = 8.0
+HIST_PAD_Y = 7.0
+HIST_CELL = 22.0
+HIST_GAP = 3.5
+HIST_DIV_PAD = 5.5
+HIST_HEAD_H = 13.0
+HIST_HEAD_GAP = 5.0
+
+CHASE_PAD_X = 8.0
+CHASE_PAD_Y = 7.0
+CHASE_TIMER_W = 68.0
+CHASE_TIMER_H = 23.0
+CHASE_INFO_W = 148.0
+CHASE_INFO_GAP = 5.0
+CHASE_ROW_GAP = 5.0
+CHASE_CHIP_W = 42.0
+CHASE_CHIP_H = 17.0
+CHASE_CHIP_GAP = 4.0
 
 
 def build_layout(
@@ -125,4 +173,120 @@ def build_layout(
         compass_center=compass_center,
         compass_radius=compass_radius,
         close_button=close_button,
+    )
+
+
+def build_history_layout(
+    cells: Sequence[HistoryCell],
+    scale: float = 1.0,
+    show_header: bool = False,
+) -> HistoryLayout:
+    y = HIST_PAD_Y
+    header_y: float | None = None
+    if show_header:
+        header_y = y + HIST_HEAD_H / 2
+        y += HIST_HEAD_H + HIST_HEAD_GAP
+
+    cell_y = y
+    rects: list[Rect] = []
+    dividers: list[float] = []
+
+    if cells:
+        x = HIST_PAD_X
+        prev_day = None
+        for index, cell in enumerate(cells):
+            if index > 0:
+                if prev_day is not None and cell.day is not None and cell.day != prev_day:
+                    div_x = x + HIST_DIV_PAD
+                    dividers.append(div_x)
+                    x = div_x + HIST_DIV_PAD
+                else:
+                    x += HIST_GAP
+            rects.append(Rect(x, cell_y, HIST_CELL, HIST_CELL))
+            x += HIST_CELL
+            prev_day = cell.day
+        min_width = 188.0 if show_header else 0.0
+        card_width = max(min_width, x + HIST_PAD_X)
+    else:
+        card_width = 236.0
+
+    card_height = cell_y + HIST_CELL + HIST_PAD_Y
+    cell_size = HIST_CELL
+
+    if scale != 1.0:
+        rects = [Rect(r.x * scale, r.y * scale, r.w * scale, r.h * scale) for r in rects]
+        dividers = [d * scale for d in dividers]
+        cell_y *= scale
+        cell_size *= scale
+        if header_y is not None:
+            header_y *= scale
+        card_width *= scale
+        card_height *= scale
+
+    return HistoryLayout(
+        scale=scale,
+        card_width=card_width,
+        card_height=card_height,
+        window_width=card_width + SHADOW * 2 * scale,
+        window_height=card_height + SHADOW * 2 * scale,
+        cells=tuple(rects),
+        dividers=tuple(dividers),
+        cell_y=cell_y,
+        cell_size=cell_size,
+        header_y=header_y,
+    )
+
+
+def build_chase_layout(
+    chip_count: int = 0,
+    scale: float = 1.0,
+    show_info: bool = True,
+) -> ChaseLayout:
+    chip_count = max(0, int(chip_count))
+    timer_rect = Rect(CHASE_PAD_X, CHASE_PAD_Y, CHASE_TIMER_W, CHASE_TIMER_H)
+    top_right = timer_rect.x + timer_rect.w
+    info_rect: Rect | None = None
+    if show_info:
+        info_rect = Rect(
+            top_right + CHASE_INFO_GAP,
+            CHASE_PAD_Y + 1.5,
+            CHASE_INFO_W,
+            CHASE_TIMER_H - 3.0,
+        )
+        top_right = info_rect.x + info_rect.w
+
+    chips: list[Rect] = []
+    bottom = CHASE_PAD_Y + CHASE_TIMER_H
+    chips_right = 0.0
+    if chip_count > 0:
+        chip_y = bottom + CHASE_ROW_GAP
+        for index in range(chip_count):
+            chip_x = CHASE_PAD_X + index * (CHASE_CHIP_W + CHASE_CHIP_GAP)
+            chips.append(Rect(chip_x, chip_y, CHASE_CHIP_W, CHASE_CHIP_H))
+        chips_right = chips[-1].x + chips[-1].w
+        bottom = chip_y + CHASE_CHIP_H
+
+    card_width = max(top_right, chips_right) + CHASE_PAD_X
+    card_height = bottom + CHASE_PAD_Y
+
+    if scale != 1.0:
+        def scaled(rect: Rect) -> Rect:
+            return Rect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale)
+
+        timer_rect = scaled(timer_rect)
+        if info_rect is not None:
+            info_rect = scaled(info_rect)
+        chips = [scaled(r) for r in chips]
+        card_width *= scale
+        card_height *= scale
+
+    return ChaseLayout(
+        scale=scale,
+        card_width=card_width,
+        card_height=card_height,
+        window_width=card_width + SHADOW * 2 * scale,
+        window_height=card_height + SHADOW * 2 * scale,
+        timer_rect=timer_rect,
+        info_rect=info_rect,
+        chips=tuple(chips),
     )

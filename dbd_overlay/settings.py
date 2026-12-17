@@ -12,11 +12,19 @@ gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 from gi.repository import Gtk4LayerShell  # noqa: E402
 
+from .chase import F_KEYS  # noqa: E402
 from .config import Config  # noqa: E402
+from .history import PALETTES  # noqa: E402
 from .position import ANCHORS, anchor_origin  # noqa: E402
 
 WINDOW_WIDTH = 550
-WINDOW_HEIGHT = 800
+WINDOW_HEIGHT = 860
+
+PALETTE_LABELS = (
+    "Website (Grün / Rot)",
+    "Farblos (Monochrom)",
+    "Farbenblind (Blau / Orange)",
+)
 
 SWATCHES = (
     "#c2414b",
@@ -55,6 +63,12 @@ class SettingsWindow:
         on_change: Callable[[str], None],
         on_quit: Callable[[], None],
         monitor_names: list[str],
+        on_save_token: Callable[[str], tuple[bool, str]] | None = None,
+        on_clear_token: Callable[[], tuple[bool, str]] | None = None,
+        on_reset_chases: Callable[[], None] | None = None,
+        keyring_available: bool = True,
+        initial_history_status: str = "",
+        has_saved_token: bool = False,
     ) -> None:
         self.app = app
         self.config = config
@@ -62,9 +76,18 @@ class SettingsWindow:
         self.on_change = on_change
         self.on_quit = on_quit
         self.monitor_names = monitor_names
+        self.on_save_token = on_save_token
+        self.on_clear_token = on_clear_token
+        self.on_reset_chases = on_reset_chases
+        self.keyring_available = keyring_available
+        self._has_saved_token = has_saved_token
+        self._initial_history_status = initial_history_status
         self._updating = False
         self._switches: dict[str, Gtk.Switch] = {}
         self._anchor_buttons: dict[str, Gtk.ToggleButton] = {}
+        self._history_anchor_buttons: dict[str, Gtk.ToggleButton] = {}
+        self._chase_anchor_buttons: dict[str, Gtk.ToggleButton] = {}
+        self._hotkey_dropdowns: dict[str, Gtk.DropDown] = {}
         self._swatch_buttons: list[tuple[str, Gtk.Button]] = []
 
         self.window = Gtk.Window(application=app)
@@ -270,6 +293,186 @@ class SettingsWindow:
         content.append(self._switch_row("Seitentaste M4", "show_m4"))
         content.append(self._switch_row("Seitentaste M5", "show_m5"))
 
+        content.append(self._section("Match-History (Entity Tracker)"))
+        content.append(self._switch_row("Match-History anzeigen (eigenes Overlay)", "show_history"))
+
+        token_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        token_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.token_entry = Gtk.PasswordEntry()
+        self.token_entry.set_show_peek_icon(True)
+        self.token_entry.set_hexpand(True)
+        self.token_entry.connect("activate", self._on_token_save_clicked)
+        token_row.append(self.token_entry)
+
+        self.token_save_btn = Gtk.Button(label="Im Keyring speichern")
+        self.token_save_btn.connect("clicked", self._on_token_save_clicked)
+        token_row.append(self.token_save_btn)
+
+        self.token_clear_btn = Gtk.Button(label="Löschen")
+        self.token_clear_btn.set_tooltip_text("Gespeicherten API-Token aus dem System-Keyring entfernen")
+        self.token_clear_btn.connect("clicked", self._on_token_clear_clicked)
+        token_row.append(self.token_clear_btn)
+        token_box.append(token_row)
+
+        self.history_status = Gtk.Label(xalign=0)
+        self.history_status.add_css_class("dbd-hint")
+        self.history_status.set_wrap(True)
+        token_box.append(self.history_status)
+        content.append(token_box)
+
+        palette_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        palette_label = Gtk.Label(label="Farbstil", xalign=0)
+        palette_label.set_hexpand(True)
+        self.palette_dropdown = Gtk.DropDown.new_from_strings(list(PALETTE_LABELS))
+        self.palette_dropdown.connect("notify::selected", self._on_palette_changed)
+        palette_row.append(palette_label)
+        palette_row.append(self.palette_dropdown)
+        content.append(palette_row)
+
+        limit_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        limit_label = Gtk.Label(label="Anzahl Matches", xalign=0)
+        limit_label.set_hexpand(True)
+        self.history_limit_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 45, 1)
+        self.history_limit_scale.set_draw_value(True)
+        self.history_limit_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.history_limit_scale.set_digits(0)
+        self.history_limit_scale.set_hexpand(True)
+        self.history_limit_scale.connect("value-changed", self._on_history_limit_changed)
+        limit_row.append(limit_label)
+        limit_row.append(self.history_limit_scale)
+        content.append(limit_row)
+
+        content.append(self._switch_row("Kopfzeile (Recent form · W–L)", "history_header"))
+
+        content.append(self._section("History-Position & Größe"))
+        hist_grid = Gtk.Grid(row_spacing=6, column_spacing=6, halign=Gtk.Align.CENTER)
+        hist_active_btn = None
+        for index, anchor in enumerate(ANCHORS):
+            button = Gtk.ToggleButton(label=ARROWS[anchor])
+            button.add_css_class("anchor")
+            button.set_tooltip_text(f"History: {anchor.replace('-', ' ')}")
+            if hist_active_btn is None:
+                hist_active_btn = button
+            else:
+                button.set_group(hist_active_btn)
+            button.connect("toggled", self._on_history_anchor_toggled, anchor)
+            hist_grid.attach(button, index % 3, index // 3, 1, 1)
+            self._history_anchor_buttons[anchor] = button
+        content.append(hist_grid)
+
+        hist_margin_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        hist_margin_label = Gtk.Label(label="History-Randabstand", xalign=0)
+        hist_margin_label.set_hexpand(True)
+        self.history_margin_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 80, 1)
+        self.history_margin_scale.set_draw_value(True)
+        self.history_margin_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.history_margin_scale.set_digits(0)
+        self.history_margin_scale.set_hexpand(True)
+        self.history_margin_scale.connect("value-changed", self._on_history_margin_changed)
+        hist_margin_box.append(hist_margin_label)
+        hist_margin_box.append(self.history_margin_scale)
+        content.append(hist_margin_box)
+
+        hist_scale_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        hist_scale_label = Gtk.Label(label="History-Größe", xalign=0)
+        hist_scale_label.set_hexpand(True)
+        self.history_scale_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.6, 2.0, 0.05)
+        self.history_scale_scale.set_draw_value(True)
+        self.history_scale_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.history_scale_scale.set_digits(2)
+        self.history_scale_scale.set_hexpand(True)
+        self.history_scale_scale.connect("value-changed", self._on_history_scale_changed)
+        hist_scale_box.append(hist_scale_label)
+        hist_scale_box.append(self.history_scale_scale)
+        content.append(hist_scale_box)
+
+        content.append(self._section("Chase-Timer"))
+        content.append(self._switch_row("Chase-Timer anzeigen (eigenes Overlay)", "show_chase"))
+
+        for title_text, field in (
+            ("Hotkey Start / Stop", "chase_toggle_key"),
+            ("Hotkey Abbrechen (verwerfen)", "chase_cancel_key"),
+            ("Hotkey History-Reset", "chase_reset_key"),
+        ):
+            hk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            hk_label = Gtk.Label(label=title_text, xalign=0)
+            hk_label.set_hexpand(True)
+            dropdown = Gtk.DropDown.new_from_strings(list(F_KEYS))
+            dropdown.connect("notify::selected", self._on_hotkey_changed, field)
+            hk_row.append(hk_label)
+            hk_row.append(dropdown)
+            if field == "chase_reset_key":
+                clear_chases_btn = Gtk.Button(label="Jetzt leeren")
+                clear_chases_btn.connect("clicked", self._on_clear_chases_clicked)
+                hk_row.append(clear_chases_btn)
+            self._hotkey_dropdowns[field] = dropdown
+            content.append(hk_row)
+
+        chase_hint = Gtk.Label(
+            label="Funktioniert auch bei gehaltenem Shift+WASD im Sprint (Ctrl/Alt wird ignoriert).",
+            xalign=0,
+        )
+        chase_hint.add_css_class("dbd-hint")
+        chase_hint.set_wrap(True)
+        content.append(chase_hint)
+
+        chase_limit_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        chase_limit_label = Gtk.Label(label="Anzahl letzte Chases", xalign=0)
+        chase_limit_label.set_hexpand(True)
+        self.chase_limit_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 15, 1)
+        self.chase_limit_scale.set_draw_value(True)
+        self.chase_limit_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.chase_limit_scale.set_digits(0)
+        self.chase_limit_scale.set_hexpand(True)
+        self.chase_limit_scale.connect("value-changed", self._on_chase_limit_changed)
+        chase_limit_row.append(chase_limit_label)
+        chase_limit_row.append(self.chase_limit_scale)
+        content.append(chase_limit_row)
+
+        content.append(self._switch_row("Statistikzeile (# · Ø · Best)", "chase_stats"))
+
+        content.append(self._section("Chase-Position & Größe"))
+        chase_grid = Gtk.Grid(row_spacing=6, column_spacing=6, halign=Gtk.Align.CENTER)
+        chase_active_btn = None
+        for index, anchor in enumerate(ANCHORS):
+            button = Gtk.ToggleButton(label=ARROWS[anchor])
+            button.add_css_class("anchor")
+            button.set_tooltip_text(f"Chase: {anchor.replace('-', ' ')}")
+            if chase_active_btn is None:
+                chase_active_btn = button
+            else:
+                button.set_group(chase_active_btn)
+            button.connect("toggled", self._on_chase_anchor_toggled, anchor)
+            chase_grid.attach(button, index % 3, index // 3, 1, 1)
+            self._chase_anchor_buttons[anchor] = button
+        content.append(chase_grid)
+
+        chase_margin_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        chase_margin_label = Gtk.Label(label="Chase-Randabstand", xalign=0)
+        chase_margin_label.set_hexpand(True)
+        self.chase_margin_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 80, 1)
+        self.chase_margin_scale.set_draw_value(True)
+        self.chase_margin_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.chase_margin_scale.set_digits(0)
+        self.chase_margin_scale.set_hexpand(True)
+        self.chase_margin_scale.connect("value-changed", self._on_chase_margin_changed)
+        chase_margin_box.append(chase_margin_label)
+        chase_margin_box.append(self.chase_margin_scale)
+        content.append(chase_margin_box)
+
+        chase_scale_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        chase_scale_label = Gtk.Label(label="Chase-Größe", xalign=0)
+        chase_scale_label.set_hexpand(True)
+        self.chase_scale_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.6, 2.0, 0.05)
+        self.chase_scale_scale.set_draw_value(True)
+        self.chase_scale_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.chase_scale_scale.set_digits(2)
+        self.chase_scale_scale.set_hexpand(True)
+        self.chase_scale_scale.connect("value-changed", self._on_chase_scale_changed)
+        chase_scale_box.append(chase_scale_label)
+        chase_scale_box.append(self.chase_scale_scale)
+        content.append(chase_scale_box)
+
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.status = Gtk.Label(label="Änderungen werden automatisch gespeichert.", xalign=0)
         self.status.add_css_class("dbd-hint")
@@ -324,12 +527,14 @@ class SettingsWindow:
         if self.monitor is not None:
             Gtk4LayerShell.set_monitor(self.window, self.monitor)
             geometry = self.monitor.get_geometry()
+            win_h = min(WINDOW_HEIGHT, max(540, geometry.height - 48))
+            self.window.set_default_size(WINDOW_WIDTH, win_h)
             x, y = anchor_origin(
                 "center",
                 geometry.width,
                 geometry.height,
                 WINDOW_WIDTH,
-                WINDOW_HEIGHT,
+                win_h,
                 0,
             )
             Gtk4LayerShell.set_margin(self.window, Gtk4LayerShell.Edge.LEFT, x)
@@ -344,14 +549,30 @@ class SettingsWindow:
 
             for anchor, button in self._anchor_buttons.items():
                 button.set_active(anchor == self.config.anchor)
+            for anchor, button in self._history_anchor_buttons.items():
+                button.set_active(anchor == self.config.history_anchor)
+            for anchor, button in self._chase_anchor_buttons.items():
+                button.set_active(anchor == self.config.chase_anchor)
 
             self.margin_scale.set_value(self.config.margin)
             self.scale_scale.set_value(self.config.scale)
             self.alpha_scale.set_value(round(self.config.panel_alpha * 100))
+            self.history_limit_scale.set_value(self.config.history_limit)
+            self.history_margin_scale.set_value(self.config.history_margin)
+            self.history_scale_scale.set_value(self.config.history_scale)
+            self.chase_limit_scale.set_value(self.config.chase_limit)
+            self.chase_margin_scale.set_value(self.config.chase_margin)
+            self.chase_scale_scale.set_value(self.config.chase_scale)
+            for field, dropdown in self._hotkey_dropdowns.items():
+                val = getattr(self.config, field)
+                dropdown.set_selected(F_KEYS.index(val) if val in F_KEYS else 0)
+            palette_idx = PALETTES.index(self.config.history_palette) if self.config.history_palette in PALETTES else 0
+            self.palette_dropdown.set_selected(palette_idx)
             for field, switch in self._switches.items():
                 switch.set_active(getattr(self.config, field))
             self.hex_entry.set_text(self.config.accent)
             self._select_swatch(self.config.accent)
+            self._refresh_token_ui(self._initial_history_status)
         finally:
             self._updating = False
 
@@ -426,6 +647,121 @@ class SettingsWindow:
             else:
                 button.remove_css_class("selected")
 
+    def set_history_status(self, status: str, has_token: bool) -> None:
+        self._has_saved_token = has_token
+        self._initial_history_status = status
+        self._refresh_token_ui(status)
+
+    def _refresh_token_ui(self, status: str = "") -> None:
+        if self._has_saved_token:
+            self.token_entry.props.placeholder_text = "Token im System-Keyring gespeichert (et_…)"
+        else:
+            self.token_entry.props.placeholder_text = "Personal Token et_… (Scope read:matches)"
+        self.token_save_btn.set_sensitive(self.keyring_available)
+        self.token_clear_btn.set_sensitive(self.keyring_available and self._has_saved_token)
+        if status:
+            self.history_status.set_text(status)
+        elif not self.keyring_available:
+            self.history_status.set_text("Kein System-Keyring aktiv — Fallback über ENTITY_TRACKER_TOKEN.")
+        elif self._has_saved_token:
+            self.history_status.set_text("API-Token im System-Keyring hinterlegt (nicht in config.toml).")
+        else:
+            self.history_status.set_text(
+                "Entity Tracker › Settings › API tokens (Scope read:matches). Speichert nur im Keyring."
+            )
+
+    def _on_token_save_clicked(self, _widget) -> None:
+        raw = self.token_entry.get_text().strip()
+        if not raw or self.on_save_token is None:
+            return
+        ok, message = self.on_save_token(raw)
+        if ok:
+            self.token_entry.set_text("")
+            self._has_saved_token = True
+            self._updating = True
+            try:
+                if "show_history" in self._switches:
+                    self._switches["show_history"].set_active(self.config.show_history)
+            finally:
+                self._updating = False
+        self._refresh_token_ui(message)
+
+    def _on_token_clear_clicked(self, _widget) -> None:
+        if self.on_clear_token is None:
+            return
+        self.token_entry.set_text("")
+        _ok, message = self.on_clear_token()
+        self._has_saved_token = False
+        self._refresh_token_ui(message)
+
+    def _on_palette_changed(self, dropdown: Gtk.DropDown, _param) -> None:
+        if self._updating:
+            return
+        selected = dropdown.get_selected()
+        if 0 <= selected < len(PALETTES):
+            self.config.history_palette = PALETTES[selected]
+            self.on_change("history_palette")
+
+    def _on_history_limit_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.history_limit = int(round(scale.get_value()))
+        self.on_change("history_limit")
+
+    def _on_history_anchor_toggled(self, button: Gtk.ToggleButton, anchor: str) -> None:
+        if self._updating or not button.get_active():
+            return
+        self.config.history_anchor = anchor
+        self.on_change("history_anchor")
+
+    def _on_history_margin_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.history_margin = int(round(scale.get_value()))
+        self.on_change("history_margin")
+
+    def _on_history_scale_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.history_scale = round(scale.get_value(), 2)
+        self.on_change("history_scale")
+
+    def _on_hotkey_changed(self, dropdown: Gtk.DropDown, _param, field: str) -> None:
+        if self._updating:
+            return
+        selected = dropdown.get_selected()
+        if 0 <= selected < len(F_KEYS):
+            setattr(self.config, field, F_KEYS[selected])
+            self.on_change(field)
+
+    def _on_clear_chases_clicked(self, _button: Gtk.Button) -> None:
+        if self.on_reset_chases is not None:
+            self.on_reset_chases()
+
+    def _on_chase_limit_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.chase_limit = int(round(scale.get_value()))
+        self.on_change("chase_limit")
+
+    def _on_chase_anchor_toggled(self, button: Gtk.ToggleButton, anchor: str) -> None:
+        if self._updating or not button.get_active():
+            return
+        self.config.chase_anchor = anchor
+        self.on_change("chase_anchor")
+
+    def _on_chase_margin_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.chase_margin = int(round(scale.get_value()))
+        self.on_change("chase_margin")
+
+    def _on_chase_scale_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.chase_scale = round(scale.get_value(), 2)
+        self.on_change("chase_scale")
+
     def _reset(self) -> None:
         defaults = Config()
         for field in (
@@ -442,6 +778,22 @@ class SettingsWindow:
             "show_m5",
             "mouse_device",
             "keyboard_device",
+            "show_history",
+            "history_anchor",
+            "history_scale",
+            "history_margin",
+            "history_limit",
+            "history_palette",
+            "history_header",
+            "show_chase",
+            "chase_anchor",
+            "chase_scale",
+            "chase_margin",
+            "chase_limit",
+            "chase_stats",
+            "chase_toggle_key",
+            "chase_cancel_key",
+            "chase_reset_key",
         ):
             setattr(self.config, field, getattr(defaults, field))
         self._load_controls()

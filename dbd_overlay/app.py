@@ -33,13 +33,23 @@ except (ValueError, ImportError) as exc:
     _LAYER_SHELL_ERROR = _LAYER_SHELL_ERROR or str(exc)
 
 from . import __version__  # noqa: E402
+from .chase import ChaseState  # noqa: E402
 from .colors import parse_hex_color  # noqa: E402
 from .config import Config, load_config, save_config  # noqa: E402
 from .demo import DemoSource  # noqa: E402
 from .devices import InputReader, discover_devices  # noqa: E402
-from .layout import SHADOW, build_layout  # noqa: E402
+from .history import (  # noqa: E402
+    HistoryPoller,
+    HistorySnapshot,
+    PALETTES,
+    clear_api_token,
+    has_keyring,
+    load_api_token,
+    store_api_token,
+)
+from .layout import SHADOW, build_chase_layout, build_history_layout, build_layout  # noqa: E402
 from .position import ANCHORS, anchor_origin  # noqa: E402
-from .render import OverlayRenderer  # noqa: E402
+from .render import ChaseRenderer, HistoryRenderer, OverlayRenderer  # noqa: E402
 from .settings import SettingsWindow  # noqa: E402
 from .state import OverlayState  # noqa: E402
 
@@ -83,17 +93,29 @@ class DbdOverlayApp:
         self.quit_after = quit_after
         self.no_settings = no_settings
         self.state = OverlayState()
+        self.chase_state = ChaseState()
         self.reader: InputReader | None = None
         self.demo_source = DemoSource() if demo else None
         self.events: queue.Queue = queue.Queue()
         self.window: Gtk.Window | None = None
         self.area: Gtk.DrawingArea | None = None
         self.renderer: OverlayRenderer | None = None
+        self.history_window: Gtk.Window | None = None
+        self.history_area: Gtk.DrawingArea | None = None
+        self.history_renderer: HistoryRenderer | None = None
+        self.history_poller: HistoryPoller | None = None
+        self.chase_window: Gtk.Window | None = None
+        self.chase_area: Gtk.DrawingArea | None = None
+        self.chase_renderer: ChaseRenderer | None = None
         self.settings: SettingsWindow | None = None
         self._layout = None
+        self._history_size: tuple[int, int] = (0, 0)
+        self._chase_size: tuple[int, int] = (0, 0)
         self._last_tick = time.monotonic()
         self._runtime_started = False
         self._rebuild_source = 0
+        self._history_rebuild_source = 0
+        self._chase_rebuild_source = 0
         self._save_source = 0
         self._hover_close = False
         self._css_installed = False
@@ -121,6 +143,10 @@ class DbdOverlayApp:
             if not self._create_overlay(app):
                 app.quit()
                 return
+            if self.config.show_history:
+                self._create_history_overlay(app)
+            if self.config.show_chase:
+                self._create_chase_overlay(app)
             if not self.no_settings:
                 self._show_settings(app)
         else:
@@ -130,13 +156,24 @@ class DbdOverlayApp:
         if self._runtime_started:
             return
         self._runtime_started = True
-        if not self.demo:
+        if self.demo:
+            self.chase_state.seed_demo()
+        else:
             self.reader = InputReader(
                 self.events,
                 keyboard_hint=self.config.keyboard_device,
                 mouse_hint=self.config.mouse_device,
             )
             self.reader.start()
+        self.history_poller = HistoryPoller(
+            token=load_api_token(),
+            limit=self.config.history_limit,
+            api_url=self.config.history_api_url,
+            on_update=lambda: GLib.idle_add(self._on_history_update),
+            demo=self.demo,
+        )
+        if self.config.show_history:
+            self.history_poller.start()
         self._last_tick = time.monotonic()
         GLib.timeout_add(16, self._tick)
 
@@ -262,6 +299,255 @@ class DbdOverlayApp:
             GLib.source_remove(self._rebuild_source)
         self._rebuild_source = GLib.timeout_add(150, self._rebuild_overlay)
 
+    def _create_history_overlay(self, app: Gtk.Application) -> bool:
+        if not self.config.show_history:
+            self._destroy_history_overlay()
+            return True
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+
+        self._install_overlay_css(display)
+        if self.history_poller is not None:
+            self.history_poller.start()
+            snapshot = self.history_poller.snapshot()
+        else:
+            snapshot = HistorySnapshot()
+
+        base_layout = build_history_layout(snapshot.cells, 1.0, self.config.history_header)
+        scaled_layout = build_history_layout(
+            snapshot.cells, self.config.history_scale, self.config.history_header
+        )
+        window_width = int(round(scaled_layout.window_width))
+        window_height = int(round(scaled_layout.window_height))
+
+        window = Gtk.Window(application=app)
+        window.add_css_class("dbd-overlay")
+        window.set_title("dbd-input-overlay-history")
+        window.set_decorated(False)
+        window.set_resizable(False)
+        window.set_can_focus(False)
+        window.set_default_size(window_width, window_height)
+
+        area = Gtk.DrawingArea()
+        area.set_content_width(window_width)
+        area.set_content_height(window_height)
+        area.set_draw_func(self._draw_history)
+        window.set_child(area)
+
+        Gtk4LayerShell.init_for_window(window)
+        Gtk4LayerShell.set_namespace(window, "dbd-input-overlay-history")
+        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
+        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
+        Gtk4LayerShell.set_exclusive_zone(window, -1)
+        Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
+
+        monitor = self._resolve_monitor(display, self.config.output)
+        if monitor is not None:
+            Gtk4LayerShell.set_monitor(window, monitor)
+            geometry = monitor.get_geometry()
+            x, y = anchor_origin(
+                self.config.history_anchor,
+                geometry.width,
+                geometry.height,
+                window_width,
+                window_height,
+                self.config.history_margin,
+            )
+        else:
+            x = y = self.config.history_margin
+
+        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
+        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+
+        self.history_window = window
+        self.history_area = area
+        self.history_renderer = HistoryRenderer(
+            snapshot, self.config, base_layout, self.config.history_scale
+        )
+        self._history_size = (window_width, window_height)
+
+        window.present()
+        GLib.idle_add(self._apply_history_input_region)
+        return True
+
+    def _destroy_history_overlay(self) -> None:
+        if self.history_window is not None:
+            self.history_window.destroy()
+        self.history_window = None
+        self.history_area = None
+        self.history_renderer = None
+        self._history_size = (0, 0)
+
+    def _rebuild_history_overlay(self) -> bool:
+        self._history_rebuild_source = 0
+        self._app.hold()
+        try:
+            self._destroy_history_overlay()
+            if self.config.show_history:
+                self._create_history_overlay(self._app)
+        finally:
+            self._app.release()
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_history_rebuild(self) -> None:
+        if self._history_rebuild_source:
+            GLib.source_remove(self._history_rebuild_source)
+        self._history_rebuild_source = GLib.timeout_add(150, self._rebuild_history_overlay)
+
+    def _apply_history_input_region(self) -> bool:
+        if self.history_window is None:
+            return GLib.SOURCE_REMOVE
+        surface = self.history_window.get_surface()
+        if surface is None:
+            return GLib.SOURCE_CONTINUE
+        surface.set_input_region(cairo.Region())
+        surface.set_opaque_region(cairo.Region())
+        return GLib.SOURCE_REMOVE
+
+    def _on_history_update(self) -> bool:
+        if self.history_poller is None:
+            return GLib.SOURCE_REMOVE
+        snapshot = self.history_poller.snapshot()
+        if self.settings is not None:
+            self.settings.set_history_status(snapshot.status, snapshot.has_token)
+        if not self.config.show_history:
+            return GLib.SOURCE_REMOVE
+
+        scaled = build_history_layout(
+            snapshot.cells, self.config.history_scale, self.config.history_header
+        )
+        size = (int(round(scaled.window_width)), int(round(scaled.window_height)))
+        if self.history_window is None or size != self._history_size or self.history_renderer is None:
+            self._schedule_history_rebuild()
+        else:
+            self.history_renderer.snapshot = snapshot
+            self.history_renderer.layout = build_history_layout(
+                snapshot.cells, 1.0, self.config.history_header
+            )
+            if self.history_area is not None:
+                self.history_area.queue_draw()
+        return GLib.SOURCE_REMOVE
+
+    def _create_chase_overlay(self, app: Gtk.Application) -> bool:
+        if not self.config.show_chase:
+            self._destroy_chase_overlay()
+            return True
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+
+        self._install_overlay_css(display)
+        snapshot = self.chase_state.snapshot()
+        chip_count = min(snapshot.count, self.config.chase_limit)
+        show_info = self.config.chase_stats or snapshot.count == 0
+        base_layout = build_chase_layout(chip_count, 1.0, show_info)
+        scaled_layout = build_chase_layout(chip_count, self.config.chase_scale, show_info)
+        window_width = int(round(scaled_layout.window_width))
+        window_height = int(round(scaled_layout.window_height))
+
+        window = Gtk.Window(application=app)
+        window.add_css_class("dbd-overlay")
+        window.set_title("dbd-input-overlay-chase")
+        window.set_decorated(False)
+        window.set_resizable(False)
+        window.set_can_focus(False)
+        window.set_default_size(window_width, window_height)
+
+        area = Gtk.DrawingArea()
+        area.set_content_width(window_width)
+        area.set_content_height(window_height)
+        area.set_draw_func(self._draw_chase)
+        window.set_child(area)
+
+        Gtk4LayerShell.init_for_window(window)
+        Gtk4LayerShell.set_namespace(window, "dbd-input-overlay-chase")
+        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
+        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
+        Gtk4LayerShell.set_exclusive_zone(window, -1)
+        Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
+
+        monitor = self._resolve_monitor(display, self.config.output)
+        if monitor is not None:
+            Gtk4LayerShell.set_monitor(window, monitor)
+            geometry = monitor.get_geometry()
+            x, y = anchor_origin(
+                self.config.chase_anchor,
+                geometry.width,
+                geometry.height,
+                window_width,
+                window_height,
+                self.config.chase_margin,
+            )
+        else:
+            x = y = self.config.chase_margin
+
+        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
+        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+
+        self.chase_window = window
+        self.chase_area = area
+        self.chase_renderer = ChaseRenderer(
+            snapshot, self.config, base_layout, self.config.chase_scale
+        )
+        self._chase_size = (window_width, window_height)
+
+        window.present()
+        GLib.idle_add(self._apply_chase_input_region)
+        return True
+
+    def _destroy_chase_overlay(self) -> None:
+        if self.chase_window is not None:
+            self.chase_window.destroy()
+        self.chase_window = None
+        self.chase_area = None
+        self.chase_renderer = None
+        self._chase_size = (0, 0)
+
+    def _rebuild_chase_overlay(self) -> bool:
+        self._chase_rebuild_source = 0
+        self._app.hold()
+        try:
+            self._destroy_chase_overlay()
+            if self.config.show_chase:
+                self._create_chase_overlay(self._app)
+        finally:
+            self._app.release()
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_chase_rebuild(self) -> None:
+        if self._chase_rebuild_source:
+            GLib.source_remove(self._chase_rebuild_source)
+        self._chase_rebuild_source = GLib.timeout_add(120, self._rebuild_chase_overlay)
+
+    def _apply_chase_input_region(self) -> bool:
+        if self.chase_window is None:
+            return GLib.SOURCE_REMOVE
+        surface = self.chase_window.get_surface()
+        if surface is None:
+            return GLib.SOURCE_CONTINUE
+        surface.set_input_region(cairo.Region())
+        surface.set_opaque_region(cairo.Region())
+        return GLib.SOURCE_REMOVE
+
+    def _sync_chase_overlay(self) -> None:
+        if not self.config.show_chase:
+            return
+        snapshot = self.chase_state.snapshot()
+        chip_count = min(snapshot.count, self.config.chase_limit)
+        show_info = self.config.chase_stats or snapshot.count == 0
+        scaled = build_chase_layout(chip_count, self.config.chase_scale, show_info)
+        size = (int(round(scaled.window_width)), int(round(scaled.window_height)))
+        if self.chase_window is None or size != self._chase_size or self.chase_renderer is None:
+            self._rebuild_chase_overlay()
+        else:
+            self.chase_renderer.snapshot = snapshot
+            self.chase_renderer.layout = build_chase_layout(chip_count, 1.0, show_info)
+            if self.chase_area is not None:
+                self.chase_area.queue_draw()
+
     def _close_hit_rect(self) -> tuple[float, float, float, float] | None:
         if self._layout is None:
             return None
@@ -341,6 +627,7 @@ class DbdOverlayApp:
             return
         if self.settings is None:
             monitor = self._resolve_monitor(display, self.config.output)
+            snapshot = self.history_poller.snapshot() if self.history_poller else HistorySnapshot()
             self.settings = SettingsWindow(
                 app,
                 self.config,
@@ -348,17 +635,108 @@ class DbdOverlayApp:
                 self._on_settings_change,
                 lambda: self._quit(),
                 self._monitor_names(display),
+                on_save_token=self._on_save_token,
+                on_clear_token=self._on_clear_token,
+                on_reset_chases=self._on_reset_chases,
+                keyring_available=has_keyring(),
+                initial_history_status=snapshot.status,
+                has_saved_token=snapshot.has_token,
             )
         self.settings.present()
 
+    def _on_save_token(self, raw_token: str) -> tuple[bool, str]:
+        if not store_api_token(raw_token):
+            return False, "System-Keyring nicht erreichbar (Fallback: ENTITY_TRACKER_TOKEN)."
+        clean = load_api_token()
+        if clean and not self.config.show_history:
+            self.config.show_history = True
+            self._schedule_save()
+        if self.history_poller is not None:
+            if self.config.show_history:
+                self.history_poller.start()
+            self.history_poller.configure(token=clean)
+        self._schedule_history_rebuild()
+        if clean:
+            return True, "Im Keyring gespeichert · Lade Matches…"
+        return True, "Token aus Keyring gelöscht."
+
+    def _on_clear_token(self) -> tuple[bool, str]:
+        clear_api_token()
+        clean = load_api_token()
+        if self.history_poller is not None:
+            self.history_poller.configure(token=clean)
+        self._schedule_history_rebuild()
+        return True, "Token aus Keyring entfernt."
+
+    def _on_reset_chases(self) -> None:
+        self.chase_state.reset()
+        self._sync_chase_overlay()
+
     def _on_settings_change(self, field: str) -> None:
         _debug(f"settings changed: {field}")
-        if field in ("accent", "panel_alpha"):
+        if field == "accent":
+            accent = parse_hex_color(self.config.accent)
             if self.renderer is not None:
                 self.renderer.config = self.config
-                self.renderer.accent = parse_hex_color(self.config.accent)
+                self.renderer.accent = accent
             if self.area is not None:
                 self.area.queue_draw()
+            if self.chase_renderer is not None:
+                self.chase_renderer.config = self.config
+                self.chase_renderer.accent = accent
+            if self.chase_area is not None:
+                self.chase_area.queue_draw()
+        elif field == "panel_alpha":
+            for renderer, area in (
+                (self.renderer, self.area),
+                (self.history_renderer, self.history_area),
+                (self.chase_renderer, self.chase_area),
+            ):
+                if renderer is not None:
+                    renderer.config = self.config
+                if area is not None:
+                    area.queue_draw()
+        elif field == "history_palette":
+            if self.history_renderer is not None:
+                self.history_renderer.config = self.config
+            if self.history_area is not None:
+                self.history_area.queue_draw()
+        elif field in ("chase_toggle_key", "chase_cancel_key", "chase_reset_key"):
+            if self.chase_renderer is not None:
+                self.chase_renderer.config = self.config
+            if self.chase_area is not None:
+                self.chase_area.queue_draw()
+        elif field in (
+            "show_chase",
+            "chase_anchor",
+            "chase_scale",
+            "chase_margin",
+            "chase_limit",
+            "chase_stats",
+        ):
+            self._schedule_chase_rebuild()
+        elif field in (
+            "show_history",
+            "history_anchor",
+            "history_scale",
+            "history_margin",
+            "history_limit",
+            "history_header",
+        ):
+            if self.history_poller is not None:
+                if self.config.show_history:
+                    self.history_poller.start()
+                if field == "history_limit":
+                    self.history_poller.configure(limit=self.config.history_limit)
+            self._schedule_history_rebuild()
+        elif field in ("output", "reset"):
+            if self.history_poller is not None:
+                if self.config.show_history:
+                    self.history_poller.start()
+                self.history_poller.configure(limit=self.config.history_limit)
+            self._schedule_rebuild()
+            self._schedule_history_rebuild()
+            self._schedule_chase_rebuild()
         else:
             self._schedule_rebuild()
         self._schedule_save()
@@ -417,6 +795,14 @@ class DbdOverlayApp:
         if self.renderer is not None:
             self.renderer.draw(area, cr, width, height)
 
+    def _draw_history(self, area: Gtk.DrawingArea, cr: cairo.Context, width: int, height: int) -> None:
+        if self.history_renderer is not None:
+            self.history_renderer.draw(area, cr, width, height)
+
+    def _draw_chase(self, area: Gtk.DrawingArea, cr: cairo.Context, width: int, height: int) -> None:
+        if self.chase_renderer is not None:
+            self.chase_renderer.draw(area, cr, width, height)
+
     def _tick(self) -> bool:
         now = time.monotonic()
         dt = min(0.1, now - self._last_tick)
@@ -430,9 +816,16 @@ class DbdOverlayApp:
             self.renderer.tick(dt)
         if self.area is not None:
             self.area.queue_draw()
+        if self.config.show_chase and self.chase_renderer is not None:
+            snap = self.chase_state.snapshot(now)
+            if snap.running:
+                self.chase_renderer.snapshot = snap
+                if self.chase_area is not None:
+                    self.chase_area.queue_draw()
         return GLib.SOURCE_CONTINUE
 
     def _drain_events(self) -> None:
+        settings_open = self.settings is not None and self.settings.window.get_visible()
         while True:
             try:
                 source, action = self.events.get_nowait()
@@ -453,6 +846,20 @@ class DbdOverlayApp:
                 self.state.add_motion(action[1], action[2])
             elif kind == "scroll":
                 self.state.add_scroll(action[1])
+            elif kind == "mod":
+                self.chase_state.handle_modifier(action[1], action[2], source)
+            elif kind == "hotkey":
+                if not action[2] or (self.config.show_chase and not settings_open):
+                    outcome = self.chase_state.handle_hotkey(
+                        action[1],
+                        action[2],
+                        source,
+                        toggle_key=self.config.chase_toggle_key,
+                        cancel_key=self.config.chase_cancel_key,
+                        reset_key=self.config.chase_reset_key,
+                    )
+                    if outcome is not None:
+                        self._sync_chase_overlay()
 
     def _quit(self) -> bool:
         if self._save_source:
@@ -461,6 +868,8 @@ class DbdOverlayApp:
             self._save_config()
         if self.reader is not None:
             self.reader.stop()
+        if self.history_poller is not None:
+            self.history_poller.stop()
         self._app.quit()
         return GLib.SOURCE_REMOVE
 
@@ -468,6 +877,8 @@ class DbdOverlayApp:
         if self.reader is not None:
             self.reader.stop()
             self.reader.join(timeout=1.0)
+        if self.history_poller is not None:
+            self.history_poller.stop()
 
 
 def list_devices() -> int:
@@ -505,6 +916,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-mouse", action="store_true", help="Hide the mouse cluster")
     parser.add_argument("--no-m4", action="store_true", help="Hide the M4 button in the mouse cluster")
     parser.add_argument("--no-m5", action="store_true", help="Hide the M5 button in the mouse cluster")
+    parser.add_argument("--history", action="store_true", help="Show the Entity Tracker match history overlay")
+    parser.add_argument("--history-palette", choices=PALETTES, help="Match history color mode")
+    parser.add_argument("--chase", action="store_true", help="Show the manual Chase Timer overlay")
     parser.add_argument("--no-settings", action="store_true", help="Start the overlay without the settings window")
     parser.add_argument("--keyboard", default="", help="Only use keyboards whose name contains this")
     parser.add_argument("--mouse", default="", help="Only use pointers whose name contains this")
@@ -555,6 +969,12 @@ def main(argv: list[str] | None = None) -> int:
         config.show_m4 = False
     if args.no_m5:
         config.show_m5 = False
+    if args.history:
+        config.show_history = True
+    if args.history_palette is not None:
+        config.history_palette = args.history_palette
+    if args.chase:
+        config.show_chase = True
     if args.keyboard:
         config.keyboard_device = args.keyboard
     if args.mouse:

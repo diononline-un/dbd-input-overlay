@@ -37,6 +37,13 @@ class KeyDecodeTests(unittest.TestCase):
     def test_unmapped_key_ignored(self):
         self.assertIsNone(decode_event(key_event(ecodes.KEY_Q, 1)))
 
+    def test_hotkeys_ignore_autorepeat_and_decode_modifiers(self):
+        self.assertEqual(decode_event(key_event(ecodes.KEY_F1, 1)), ("hotkey", "F1", True))
+        self.assertIsNone(decode_event(key_event(ecodes.KEY_F1, 2)))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_F1, 0)), ("hotkey", "F1", False))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_LEFTCTRL, 1)), ("mod", "CTRL_L", True))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_LEFTALT, 0)), ("mod", "ALT_L", False))
+
 
 class MouseDecodeTests(unittest.TestCase):
     def test_buttons(self):

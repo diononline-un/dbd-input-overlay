@@ -11,15 +11,35 @@ gi.require_version("PangoCairo", "1.0")
 
 from gi.repository import Pango, PangoCairo  # noqa: E402
 
-from .colors import mix_rgba, parse_hex_color  # noqa: E402
+from .chase import ChaseSnapshot, format_duration  # noqa: E402
+from .colors import RGBA, mix_rgba, parse_hex_color  # noqa: E402
 from .config import Config  # noqa: E402
-from .layout import Layout, Rect, SHADOW  # noqa: E402
+from .history import HistoryCell, HistorySnapshot  # noqa: E402
+from .layout import ChaseLayout, HistoryLayout, Layout, Rect, SHADOW  # noqa: E402
 from .state import OverlayState  # noqa: E402
 
 KEY_TEXT_SIZE = 9.6
 WORD_TEXT_SIZE = 7.2
 NUMBER_TEXT_SIZE = 7.6
 BUTTON_TEXT_SIZE = 6.4
+
+HISTORY_PALETTES: dict[str, dict[str, tuple[RGBA, RGBA, RGBA | None]]] = {
+    "website": {
+        "win": ((0.310, 0.816, 0.541, 0.96), (0.043, 0.043, 0.051, 0.95), None),
+        "draw": ((0.616, 0.616, 0.663, 0.94), (0.043, 0.043, 0.051, 0.95), None),
+        "loss": ((1.000, 0.420, 0.463, 0.96), (0.043, 0.043, 0.051, 0.95), None),
+    },
+    "cvd": {
+        "win": ((0.373, 0.690, 1.000, 0.96), (0.043, 0.043, 0.051, 0.95), None),
+        "draw": ((0.616, 0.616, 0.663, 0.94), (0.043, 0.043, 0.051, 0.95), None),
+        "loss": ((1.000, 0.651, 0.302, 0.96), (0.043, 0.043, 0.051, 0.95), None),
+    },
+    "mono": {
+        "win": ((0.880, 0.890, 0.920, 0.92), (0.045, 0.050, 0.065, 0.96), (1.0, 1.0, 1.0, 0.34)),
+        "draw": ((0.480, 0.500, 0.550, 0.84), (0.045, 0.050, 0.065, 0.96), (1.0, 1.0, 1.0, 0.22)),
+        "loss": ((0.130, 0.145, 0.180, 0.88), (0.870, 0.880, 0.910, 0.88), (1.0, 1.0, 1.0, 0.26)),
+    },
+}
 
 
 def _rounded_rect(cr: cairo.Context, x: float, y: float, w: float, h: float, radius: float) -> None:
@@ -30,6 +50,48 @@ def _rounded_rect(cr: cairo.Context, x: float, y: float, w: float, h: float, rad
     cr.arc(x + radius, y + h - radius, radius, math.pi / 2, math.pi)
     cr.arc(x + radius, y + radius, radius, math.pi, 3 * math.pi / 2)
     cr.close_path()
+
+
+def _cell_path(cr: cairo.Context, x: float, y: float, w: float, h: float, radius: float, cut_corner: bool) -> None:
+    if not cut_corner:
+        _rounded_rect(cr, x, y, w, h, radius)
+        return
+    r = min(radius, w / 2, h / 2)
+    cut = min(w, h) * 0.30
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.line_to(x + w, y + h - cut)
+    cr.line_to(x + w - cut, y + h)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+def _draw_glass_panel(cr: cairo.Context, w: float, h: float, alpha: float) -> None:
+    if alpha <= 0.001:
+        return
+
+    cr.set_source_rgba(0, 0, 0, 0.16)
+    _rounded_rect(cr, 0, 2.0, w, h, 12)
+    cr.fill()
+    cr.set_source_rgba(0, 0, 0, 0.09)
+    _rounded_rect(cr, 0, 4.5, w, h, 12)
+    cr.fill()
+
+    _rounded_rect(cr, 0, 0, w, h, 12)
+    cr.set_source_rgba(0.025, 0.032, 0.045, alpha)
+    cr.fill_preserve()
+
+    gradient = cairo.LinearGradient(0, 0, 0, h)
+    gradient.add_color_stop_rgba(0, 1, 1, 1, 0.045)
+    gradient.add_color_stop_rgba(0.45, 1, 1, 1, 0.012)
+    gradient.add_color_stop_rgba(1, 0, 0, 0, 0)
+    cr.set_source(gradient)
+    cr.fill_preserve()
+
+    cr.set_source_rgba(1, 1, 1, 0.11)
+    cr.set_line_width(0.8)
+    cr.stroke()
 
 
 class OverlayRenderer:
@@ -88,33 +150,7 @@ class OverlayRenderer:
         cr.stroke()
 
     def _draw_panel(self, cr: cairo.Context) -> None:
-        if self.config.panel_alpha <= 0.001:
-            return
-
-        w = self.layout.card_width
-        h = self.layout.card_height
-
-        cr.set_source_rgba(0, 0, 0, 0.16)
-        _rounded_rect(cr, 0, 2.0, w, h, 12)
-        cr.fill()
-        cr.set_source_rgba(0, 0, 0, 0.09)
-        _rounded_rect(cr, 0, 4.5, w, h, 12)
-        cr.fill()
-
-        _rounded_rect(cr, 0, 0, w, h, 12)
-        cr.set_source_rgba(0.025, 0.032, 0.045, self.config.panel_alpha)
-        cr.fill_preserve()
-
-        gradient = cairo.LinearGradient(0, 0, 0, h)
-        gradient.add_color_stop_rgba(0, 1, 1, 1, 0.045)
-        gradient.add_color_stop_rgba(0.45, 1, 1, 1, 0.012)
-        gradient.add_color_stop_rgba(1, 0, 0, 0, 0)
-        cr.set_source(gradient)
-        cr.fill_preserve()
-
-        cr.set_source_rgba(1, 1, 1, 0.11)
-        cr.set_line_width(0.8)
-        cr.stroke()
+        _draw_glass_panel(cr, self.layout.card_width, self.layout.card_height, self.config.panel_alpha)
 
     def _draw_key(self, cr: cairo.Context, label: str, rect: Rect) -> None:
         anim = self._anim.get(label, 0.0)
@@ -275,6 +311,355 @@ class OverlayRenderer:
         description.set_weight(Pango.Weight.BOLD)
         description.set_absolute_size(size * Pango.SCALE)
         layout.set_font_description(description)
+        layout.set_text(text, -1)
+        width, height = layout.get_pixel_size()
+        cr.move_to(center_x - width / 2, center_y - height / 2)
+        cr.set_source_rgba(*color)
+        PangoCairo.show_layout(cr, layout)
+
+
+def _draw_role_mark(cr: cairo.Context, role: str, cx: float, cy: float, size: float, color: RGBA) -> None:
+    cr.save()
+    cr.translate(cx - size / 2, cy - size / 2)
+    cr.scale(size / 24.0, size / 24.0)
+    cr.set_source_rgba(*color)
+
+    if role == "killer":
+        cr.new_path()
+        cr.move_to(2.9, 3.3)
+        cr.line_to(21.1, 3.3)
+        cr.line_to(21.1, 10.6)
+        cr.line_to(12.0, 20.8)
+        cr.line_to(2.9, 10.6)
+        cr.close_path()
+        cr.set_line_width(1.7)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.stroke()
+
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.new_path()
+        cr.move_to(12.0, 4.9)
+        cr.curve_to(14.6, 4.9, 16.5, 6.8, 16.5, 9.2)
+        cr.curve_to(16.5, 10.6, 15.9, 11.7, 14.9, 12.4)
+        cr.line_to(14.9, 14.2)
+        cr.line_to(9.1, 14.2)
+        cr.line_to(9.1, 12.4)
+        cr.curve_to(8.1, 11.7, 7.5, 10.6, 7.5, 9.2)
+        cr.curve_to(7.5, 6.8, 9.4, 4.9, 12.0, 4.9)
+        cr.close_path()
+        cr.new_sub_path()
+        cr.arc(10.1, 9.4, 1.2, 0, 2 * math.pi)
+        cr.new_sub_path()
+        cr.arc(13.9, 9.4, 1.2, 0, 2 * math.pi)
+        cr.new_sub_path()
+        cr.move_to(12.0, 10.9)
+        cr.line_to(11.3, 12.1)
+        cr.line_to(12.7, 12.1)
+        cr.close_path()
+        cr.fill()
+        cr.set_fill_rule(cairo.FILL_RULE_WINDING)
+
+        for tooth_x in (9.6, 11.45, 13.3):
+            cr.rectangle(tooth_x, 14.6, 1.1, 1.4)
+        cr.fill()
+    else:
+        cr.new_path()
+        cr.arc(12.0, 12.0, 9.6, 0, 2 * math.pi)
+        cr.set_line_width(1.7)
+        cr.stroke()
+
+        a0 = math.radians(190.0)
+        a1 = math.radians(280.0)
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.new_path()
+        cr.arc(12.0, 12.0, 5.8, 0, 2 * math.pi)
+        cr.close_path()
+        cr.new_sub_path()
+        cr.arc(12.0, 12.0, 4.4, a0, a1)
+        cr.arc_negative(12.0, 12.0, 3.2, a1, a0)
+        cr.close_path()
+        cr.fill()
+        cr.set_fill_rule(cairo.FILL_RULE_WINDING)
+
+    cr.restore()
+
+
+class HistoryRenderer:
+    def __init__(self, snapshot: HistorySnapshot, config: Config, layout: HistoryLayout, scale: float) -> None:
+        self.snapshot = snapshot
+        self.config = config
+        self.layout = layout
+        self.scale = scale
+
+    def draw(self, area, cr: cairo.Context, width: int, height: int) -> None:
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+
+        cr.save()
+        cr.scale(self.scale, self.scale)
+        cr.translate(SHADOW, SHADOW)
+        _draw_glass_panel(cr, self.layout.card_width, self.layout.card_height, self.config.panel_alpha)
+
+        if self.layout.header_y is not None:
+            self._draw_header(cr, self.layout.header_y)
+
+        if not self.snapshot.cells:
+            hint = self.snapshot.status or "API-Token in Einstellungen speichern"
+            self._draw_label(
+                cr,
+                f"Entity Tracker · {hint}",
+                8.0,
+                self.layout.cell_y + self.layout.cell_size / 2,
+                8.2,
+                (1.0, 1.0, 1.0, 0.72),
+                bold=False,
+            )
+            cr.restore()
+            return
+
+        palette = HISTORY_PALETTES.get(self.config.history_palette, HISTORY_PALETTES["website"])
+        for div_x in self.layout.dividers:
+            div_h = self.layout.cell_size * 0.78
+            div_y = self.layout.cell_y + (self.layout.cell_size - div_h) / 2
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
+            cr.set_line_width(1.2)
+            cr.move_to(div_x, div_y)
+            cr.line_to(div_x, div_y + div_h)
+            cr.stroke()
+
+        for cell, rect in zip(self.snapshot.cells, self.layout.cells):
+            self._draw_cell(cr, cell, rect, palette)
+
+        cr.restore()
+
+    def _draw_cell(
+        self,
+        cr: cairo.Context,
+        cell: HistoryCell,
+        rect: Rect,
+        palette: dict[str, tuple[RGBA, RGBA, RGBA | None]],
+    ) -> None:
+        fill, fg, border = palette.get(cell.result, palette["loss"])
+        cut = cell.result == "loss"
+
+        if self.config.panel_alpha <= 0.05:
+            _cell_path(cr, rect.x, rect.y + 1.2, rect.w, rect.h, 4.8, cut)
+            cr.set_source_rgba(0, 0, 0, 0.36)
+            cr.fill()
+
+        _cell_path(cr, rect.x, rect.y, rect.w, rect.h, 4.8, cut)
+        cr.set_source_rgba(*fill)
+        if border is not None:
+            cr.fill_preserve()
+            cr.set_source_rgba(*border)
+            cr.set_line_width(0.8)
+            cr.stroke()
+        else:
+            cr.fill()
+
+        icon_size = rect.w * 0.715
+        _draw_role_mark(cr, cell.role, rect.x + rect.w / 2, rect.y + rect.h / 2, icon_size, fg)
+
+    def _draw_header(self, cr: cairo.Context, center_y: float) -> None:
+        snap = self.snapshot
+        draws_part = f"{snap.draws}–" if snap.draws > 0 else ""
+        head = f"Recent form · {snap.wins}–{draws_part}{snap.losses} · last {len(snap.cells)}, newest left"
+        w_used = self._draw_label(cr, head, 8.0, center_y, 8.4, (0.96, 0.96, 0.98, 0.92), bold=True)
+        sub = "line = new day · cut corner = lost" + (" · grey = draw" if snap.draws > 0 else "")
+        if 8.0 + w_used + 10.0 < self.layout.card_width - 140.0:
+            self._draw_label(cr, sub, 8.0 + w_used + 8.0, center_y, 7.8, (0.85, 0.85, 0.90, 0.62), bold=False)
+
+    def _draw_label(
+        self,
+        cr: cairo.Context,
+        text: str,
+        left_x: float,
+        center_y: float,
+        size: float,
+        color: RGBA,
+        *,
+        bold: bool,
+    ) -> int:
+        layout = PangoCairo.create_layout(cr)
+        description = Pango.FontDescription()
+        description.set_family(self.config.font)
+        description.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
+        description.set_absolute_size(size * Pango.SCALE)
+        layout.set_font_description(description)
+        layout.set_text(text, -1)
+        width, height = layout.get_pixel_size()
+        if self.config.panel_alpha <= 0.05:
+            cr.move_to(left_x, center_y - height / 2 + 0.9)
+            cr.set_source_rgba(0, 0, 0, 0.7)
+            PangoCairo.show_layout(cr, layout)
+        cr.move_to(left_x, center_y - height / 2)
+        cr.set_source_rgba(*color)
+        PangoCairo.show_layout(cr, layout)
+        return width
+
+
+class ChaseRenderer:
+    def __init__(self, snapshot: ChaseSnapshot, config: Config, layout: ChaseLayout, scale: float) -> None:
+        self.snapshot = snapshot
+        self.config = config
+        self.layout = layout
+        self.scale = scale
+        self.accent = parse_hex_color(config.accent)
+
+    def draw(self, area, cr: cairo.Context, width: int, height: int) -> None:
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+
+        cr.save()
+        cr.scale(self.scale, self.scale)
+        cr.translate(SHADOW, SHADOW)
+        _draw_glass_panel(cr, self.layout.card_width, self.layout.card_height, self.config.panel_alpha)
+
+        self._draw_timer(cr)
+        if self.layout.info_rect is not None:
+            self._draw_info(cr, self.layout.info_rect)
+        self._draw_chips(cr)
+
+        cr.restore()
+
+    def _accent_fg(self) -> RGBA:
+        r, g, b = self.accent
+        luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return (0.04, 0.05, 0.07, 0.96) if luminance > 0.56 else (1.0, 1.0, 1.0, 0.99)
+
+    def _draw_timer(self, cr: cairo.Context) -> None:
+        rect = self.layout.timer_rect
+        snap = self.snapshot
+        if snap.running:
+            fill: RGBA = (*self.accent, 0.92)
+            border: RGBA = (1.0, 1.0, 1.0, 0.62)
+            fg = self._accent_fg()
+            shown = snap.elapsed
+        else:
+            fill = (0.02, 0.026, 0.038, 0.66)
+            border = (1.0, 1.0, 1.0, 0.24)
+            fg = (1.0, 1.0, 1.0, 0.90 if snap.last_duration > 0 else 0.68)
+            shown = snap.last_duration
+
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.5)
+        cr.set_source_rgba(*fill)
+        cr.fill_preserve()
+        cr.set_source_rgba(*border)
+        cr.set_line_width(0.85)
+        cr.stroke()
+
+        dot_x = rect.x + 8.5
+        dot_y = rect.y + rect.h / 2
+        cr.new_path()
+        cr.arc(dot_x, dot_y, 2.3, 0, 2 * math.pi)
+        if snap.running:
+            cr.set_source_rgba(*fg)
+            cr.fill()
+        else:
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
+            cr.set_line_width(0.9)
+            cr.stroke()
+
+        self._draw_text(
+            cr,
+            format_duration(shown),
+            rect.x + 7.0 + (rect.w - 7.0) / 2,
+            rect.y + rect.h / 2 + 0.3,
+            10.6,
+            fg,
+            bold=True,
+            tabular=True,
+        )
+
+    def _draw_info(self, cr: cairo.Context, rect: Rect) -> None:
+        snap = self.snapshot
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.0)
+        cr.set_source_rgba(0.02, 0.026, 0.038, 0.56)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+        cr.set_line_width(0.75)
+        cr.stroke()
+
+        if snap.count > 0 and self.config.chase_stats:
+            text = (
+                f"#{snap.count} · Ø {format_duration(snap.average)}"
+                f" · Best {format_duration(snap.best)}"
+            )
+            fg: RGBA = (1.0, 1.0, 1.0, 0.86)
+        else:
+            text = (
+                f"{self.config.chase_toggle_key} Start/Stop · "
+                f"{self.config.chase_cancel_key} Abbr · "
+                f"{self.config.chase_reset_key} Reset"
+            )
+            fg = (1.0, 1.0, 1.0, 0.66)
+
+        self._draw_text(
+            cr,
+            text,
+            rect.x + rect.w / 2,
+            rect.y + rect.h / 2 + 0.2,
+            7.2,
+            fg,
+            bold=False,
+            tabular=True,
+        )
+
+    def _draw_chips(self, cr: cairo.Context) -> None:
+        snap = self.snapshot
+        best = snap.best
+        visible = snap.chases[: len(self.layout.chips)]
+        for index, (duration, rect) in enumerate(zip(visible, self.layout.chips)):
+            is_best = snap.count > 1 and abs(duration - best) < 1e-6
+            _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 4.5)
+            cr.set_source_rgba(0.02, 0.026, 0.038, 0.62)
+            cr.fill_preserve()
+            if is_best:
+                cr.set_source_rgba(*self.accent, 0.82)
+                cr.set_line_width(1.0)
+            else:
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.20)
+                cr.set_line_width(0.75)
+            cr.stroke()
+
+            alpha = 0.95 if index == 0 or is_best else 0.76
+            self._draw_text(
+                cr,
+                format_duration(duration),
+                rect.x + rect.w / 2,
+                rect.y + rect.h / 2 + 0.2,
+                7.6,
+                (1.0, 1.0, 1.0, alpha),
+                bold=index == 0 or is_best,
+                tabular=True,
+            )
+
+    def _draw_text(
+        self,
+        cr: cairo.Context,
+        text: str,
+        center_x: float,
+        center_y: float,
+        size: float,
+        color: RGBA,
+        *,
+        bold: bool,
+        tabular: bool = False,
+    ) -> None:
+        layout = PangoCairo.create_layout(cr)
+        description = Pango.FontDescription()
+        description.set_family(self.config.font)
+        description.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
+        description.set_absolute_size(size * Pango.SCALE)
+        layout.set_font_description(description)
+        if tabular:
+            attrs = Pango.AttrList()
+            attrs.insert(Pango.attr_font_features_new("tnum=1"))
+            layout.set_attributes(attrs)
         layout.set_text(text, -1)
         width, height = layout.get_pixel_size()
         cr.move_to(center_x - width / 2, center_y - height / 2)

@@ -71,12 +71,48 @@ class ConfigTests(unittest.TestCase):
                 show_numbers=False,
                 show_mouse=True,
                 mouse_device="YJX",
+                show_history=True,
+                history_anchor="bottom-left",
+                history_scale=1.35,
+                history_margin=20,
+                history_limit=30,
+                history_palette="mono",
+                history_header=True,
+                show_chase=True,
+                chase_anchor="bottom-right",
+                chase_scale=1.2,
+                chase_margin=12,
+                chase_limit=8,
+                chase_stats=False,
+                chase_toggle_key="F5",
+                chase_cancel_key="F6",
+                chase_reset_key="F7",
             )
 
             save_config(path, cfg)
             loaded = load_config(path)
 
             self.assertEqual(loaded, cfg)
+
+    def test_history_fields_are_validated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(
+                'history_anchor = "nowhere"\nhistory_palette = "neon"\n'
+                "history_limit = 999\nhistory_scale = 0.1\n"
+                'chase_anchor = "diagonal"\nchase_toggle_key = "F99"\nchase_limit = 99\n',
+                encoding="utf-8",
+            )
+
+            cfg = load_config(path)
+
+            self.assertEqual(cfg.history_anchor, "top-left")
+            self.assertEqual(cfg.history_palette, "website")
+            self.assertEqual(cfg.history_limit, 45)
+            self.assertEqual(cfg.history_scale, 0.6)
+            self.assertEqual(cfg.chase_anchor, "top-right")
+            self.assertEqual(cfg.chase_toggle_key, "F1")
+            self.assertEqual(cfg.chase_limit, 15)
 
 
 if __name__ == "__main__":

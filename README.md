@@ -15,6 +15,8 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Mausbewegungsrichtung als kleiner Kompass mit auslaufendem Zeiger
 - Mausrad-Richtung als kurzer Pfeil
 - Einstellungs-GUI für Monitor, Position, Größe, Farbe und Transparenz
+- Optionales zweites Layer-Shell-Overlay für die Entity-Tracker-Match-History („Recent form“-Zellen in Website-Farben, farblos/monochrom oder CVD-Palette; API-Token im System-Keyring via `libsecret`)
+- Optionales drittes Layer-Shell-Overlay für einen manuellen Chase-Timer samt Chase-History (`F1` Start/Stop, `F2` Abbrechen, `F3` History-Reset — frei auf `F1`–`F12` belegbar)
 - Neun Ankerpositionen plus Randabstand
 - Klick-durchlässig bis auf das kleine X zum Beenden
 - Kein Fokusklau, kein Tray
@@ -24,7 +26,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 ## Voraussetzungen
 
 - KDE Plasma 6 auf Wayland (getestet mit KWin 6.8)
-- `gtk4`, `gtk4-layer-shell`, `python-gobject`, `python-evdev`
+- `gtk4`, `gtk4-layer-shell`, `python-gobject`, `python-evdev`, optional `libsecret` (für den Entity-Tracker-API-Key im System-Keyring)
 
 Installation unter CachyOS/Arch:
 
@@ -75,6 +77,8 @@ Im Einstellungsfenster beendet der Knopf „Beenden“ die App komplett.
 - Größe: Scale von 0.6 bis 2.0
 - Farbe: zehn Presets oder freier Hex-Wert, plus Panel-Deckkraft
 - Anzeige: Zahlenreihe und Mauscluster ein- oder ausblenden, dazu M4 und M5 einzeln
+- Match-History (Entity Tracker): eigenes klick-durchlässiges Overlay-Fenster mit eigenem Anker/Größe, Farbstil (`website`, `mono`, `cvd`), Anzahl (`5–45`) und optionaler `Recent form · W–L`-Kopfzeile. Der Personal Token (`et_…`, Scope `read:matches`) landet ausschließlich im System-Keyring (`org.freedesktop.secrets`), nie in `config.toml` (Fallback: Env-Var `ENTITY_TRACKER_TOKEN`).
+- Chase-Timer: drittes unabhängiges, klick-durchlässiges Overlay-Fenster mit Live-Stoppuhr (`0:00.0`), letzten `1–15` Chases als Chips, optionaler Statistikzeile (`# · Ø · Best`) und frei wählbaren globalen F-Tasten-Hotkeys (`F1`–`F12`, Standard `F1` Start/Stop, `F2` Abbrechen, `F3` Reset).
 
 Änderungen werden live übernommen und automatisch in `~/.config/dbd-input-overlay/config.toml` gespeichert. Das Einstellungsfenster liegt als Layer-Shell-Fläche über dem Spiel und erscheint deshalb auch in Aufnahmen, solange es offen ist.
 
@@ -158,7 +162,7 @@ Dieses Projekt kombiniert einen schlanken evdev-Reader mit einer GTK4-Layer-Shel
 
 ## Anti-Cheat
 
-Das Programm liest ausschließlich Kernel-Eingabeereignisse und zeichnet ein separates Overlay-Fenster. Es injiziert nichts in den Spielprozess, liest keinen Spielspeicher und sendet keine Eingaben ans Spiel. Es verarbeitet nur die oben genannten Tastencodes, schreibt keine Logs und hat keine Netzwerkfunktion. Das entspricht dem üblichen Vorgehen von Streaming-Overlays. Eine Garantie für EAC-Verhalten gibt es trotzdem nicht.
+Das Programm liest ausschließlich Kernel-Eingabeereignisse und zeichnet ein separates Overlay-Fenster. Es injiziert nichts in den Spielprozess, liest keinen Spielspeicher und sendet keine Eingaben ans Spiel. Es verarbeitet nur die oben genannten Tastencodes und schreibt keine Logs. Ohne aktivierte Entity-Tracker-Match-History macht es keinerlei Netzwerkaufrufe (mit aktivierter History pollt es ausschließlich lesend `GET /api/v1/matches`). Das entspricht dem üblichen Vorgehen von Streaming-Overlays. Eine Garantie für EAC-Verhalten gibt es trotzdem nicht.
 
 ## Entwicklung
 
