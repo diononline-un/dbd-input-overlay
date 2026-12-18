@@ -721,6 +721,18 @@ class RecordRenderer:
             fg = (1.0, 1.0, 1.0, 0.82 + 0.17 * t)
             label = f"NO REC · {key}"
             solid_dot = False
+        elif snap.auto_mode and snap.auto_armed:
+            fill = (0.03, 0.14, 0.11, 0.78)
+            border = (0.31, 0.84, 0.58, 0.64)
+            fg = (0.86, 0.99, 0.92, 0.95)
+            label = f"AUTO · {key}"
+            solid_dot = True
+        elif snap.auto_mode:
+            fill = (0.02, 0.026, 0.038, 0.68)
+            border = (1.0, 1.0, 1.0, 0.24)
+            fg = (1.0, 1.0, 1.0, 0.72)
+            label = f"AUTO · {key}"
+            solid_dot = False
         else:
             fill = (0.02, 0.026, 0.038, 0.68)
             border = (1.0, 1.0, 1.0, 0.24)

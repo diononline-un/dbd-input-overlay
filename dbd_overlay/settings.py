@@ -515,8 +515,8 @@ class SettingsWindow:
 
         content.append(
             self._switch_row(
-                "Audio-Trigger-Experiment (DBD-Sound passiv loggen)",
-                "record_audio_experiment",
+                "Auto-Record per Spielsound (Loadscreen → Verlassen)",
+                "record_auto_audio",
             )
         )
 
@@ -934,7 +934,7 @@ class SettingsWindow:
             "record_toggle_key",
             "record_warn_minutes",
             "record_idle_remind_sec",
-            "record_audio_experiment",
+            "record_auto_audio",
         ):
             setattr(self.config, field, getattr(defaults, field))
         self._load_controls()

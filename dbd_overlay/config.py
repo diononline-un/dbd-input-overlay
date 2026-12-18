@@ -51,7 +51,7 @@ class Config:
     record_warn_minutes: int = DEFAULT_WARN_MINUTES
     record_idle_remind_sec: int = DEFAULT_IDLE_REMIND_SECONDS
     record_mic: str = DEFAULT_MIC_SOURCE
-    record_audio_experiment: bool = False
+    record_auto_audio: bool = False
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -157,8 +157,10 @@ def load_config(path: Path) -> Config:
         mic = str(data["record_mic"]).strip()
         if mic:
             cfg.record_mic = mic
-    if "record_audio_experiment" in data:
-        cfg.record_audio_experiment = bool(data["record_audio_experiment"])
+    if "record_auto_audio" in data:
+        cfg.record_auto_audio = bool(data["record_auto_audio"])
+    elif "record_audio_experiment" in data:
+        cfg.record_auto_audio = bool(data["record_audio_experiment"])
     return cfg
 
 
@@ -203,7 +205,7 @@ def save_config(path: Path, cfg: Config) -> None:
         f"record_warn_minutes = {cfg.record_warn_minutes}",
         f"record_idle_remind_sec = {cfg.record_idle_remind_sec}",
         f"record_mic = {json.dumps(cfg.record_mic)}",
-        f"record_audio_experiment = {str(cfg.record_audio_experiment).lower()}",
+        f"record_auto_audio = {str(cfg.record_auto_audio).lower()}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")

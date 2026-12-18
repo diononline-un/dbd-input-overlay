@@ -95,7 +95,7 @@ class ConfigTests(unittest.TestCase):
                 record_warn_minutes=12,
                 record_idle_remind_sec=180,
                 record_mic="default_input",
-                record_audio_experiment=True,
+                record_auto_audio=True,
             )
 
             save_config(path, cfg)

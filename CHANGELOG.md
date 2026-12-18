@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-18 — Kalibrierter Auto-Record-Modus (Ladebildschirm → Endgame-Verlassen)
+- `AutoRecordEngine` + Multi-Stream-PipeWire-Monitor (`AudioAutoMonitor` mit `--latency-msec=40` über alle DBD-Sink-Inputs und `niri`-Fokus-Schutz gegen Alt-Tab-Mutes): startet `gpu-screen-recorder` automatisch nach `6.0 s` digitaler Ladebildschirm-Stille (`< -62 dBFS`, ~15–28 s vor Spawn) und stoppt nach `≥ 2.5 s` Map-Entlade-Stille beim Verlassen der Endgame-Lobby (inkl. vollem Spectate & Post-Game-Chat; `F4` übersteuert jederzeit manuell)
+- Grünes `● AUTO · F4`-Status-Pill im Overlay, sobald die DBD-Audiospuren verbunden und scharfgeschaltet sind
+- Gegen 2 reale komplette 16-Minuten-Matches (Dual-Track) sowie 63 Unit-Tests verifiziert
+
 ## 2026-12-18 — Match-Recording-Overlay, Google-Drive-Queue und Audio-Experiment
 - Viertes unabhängiges Layer-Shell-Overlay für Match-Aufnahmen via `gpu-screen-recorder` (`F4` Start/Stop, parallel zum `gsr-ui`-Replay-Buffer nutzbar): Rot unter 10 Min., Amber-Farbwechsel ab 10 Min. (`record_warn_minutes`), pulsierende `NO REC`-Erinnerung nach 2 Min. ohne Aufnahme (`record_idle_remind_sec`) sowie Live-Badge für offene Cloud-Uploads (`↑ N UP`)
 - Dual-Track-Audio in `hevc_10bit` (`-bm qp -q ultra`, 1080p60): Spur 1 mischt `Dead by Daylight` + Discord (`WEBRTC VoiceEngine` + `discord`) + Mikrofon (`record_mic`); Spur 2 speichert isolierten DBD-Spielsound für Audio-Trigger-Kalibrierung und späteres Highlight-Cutting

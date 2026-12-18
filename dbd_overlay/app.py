@@ -56,7 +56,7 @@ from .layout import (  # noqa: E402
 )
 from .position import ANCHORS, anchor_origin  # noqa: E402
 from .recorder import (  # noqa: E402
-    AudioExperimentMonitor,
+    AudioAutoMonitor,
     GsrRecorder,
     RecordSnapshot,
     RecordState,
@@ -109,7 +109,10 @@ class DbdOverlayApp:
         self.chase_state = ChaseState()
         self.record_state = RecordState()
         self.gsr_recorder = GsrRecorder()
-        self.audio_monitor = AudioExperimentMonitor()
+        self.audio_monitor = AudioAutoMonitor(
+            is_recording=lambda: self.record_state.running,
+            on_trigger=lambda action: GLib.idle_add(self._on_auto_record_trigger, action),
+        )
         self.reader: InputReader | None = None
         self.demo_source = DemoSource() if demo else None
         self.events: queue.Queue = queue.Queue()
@@ -191,7 +194,7 @@ class DbdOverlayApp:
                 mouse_hint=self.config.mouse_device,
             )
             self.reader.start()
-            if self.config.record_audio_experiment:
+            if self.config.show_recording and self.config.record_auto_audio:
                 self.audio_monitor.start()
         self.history_poller = HistoryPoller(
             token=load_api_token(),
@@ -581,6 +584,7 @@ class DbdOverlayApp:
             now,
             warn_minutes=self.config.record_warn_minutes,
             idle_remind_seconds=self.config.record_idle_remind_sec,
+            auto_mode=self.config.record_auto_audio,
         )
 
     @staticmethod
@@ -705,7 +709,16 @@ class DbdOverlayApp:
             if self.record_area is not None:
                 self.record_area.queue_draw()
 
-    def _toggle_recording(self, action: str) -> None:
+    def _on_auto_record_trigger(self, action: str) -> bool:
+        if not self.config.show_recording or not self.config.record_auto_audio:
+            return GLib.SOURCE_REMOVE
+        if action == "start" and not self.record_state.running:
+            self._toggle_recording("start", manual=False)
+        elif action == "stop" and self.record_state.running:
+            self._toggle_recording("stop", manual=False)
+        return GLib.SOURCE_REMOVE
+
+    def _toggle_recording(self, action: str, *, manual: bool = True) -> None:
         if self.demo:
             if action == "start":
                 self.record_state.mark_started()
@@ -719,11 +732,15 @@ class DbdOverlayApp:
             ok, err = self.gsr_recorder.start(target, self.config.record_mic)
             if ok:
                 self.record_state.mark_started()
+                if manual:
+                    self.audio_monitor.notify_manual_toggle(True)
             else:
                 self.record_state.mark_stopped(status=err)
         else:
             self.gsr_recorder.stop(wait=False)
             self.record_state.mark_stopped()
+            if manual:
+                self.audio_monitor.notify_manual_toggle(False)
         self._last_rec_second = -1
         self._sync_record_overlay()
 
@@ -899,12 +916,13 @@ class DbdOverlayApp:
             if self.record_renderer is not None:
                 self.record_renderer.config = self.config
             self._sync_record_overlay()
-        elif field == "record_audio_experiment":
+        elif field == "record_auto_audio":
             if not self.demo:
-                if self.config.record_audio_experiment:
+                if self.config.show_recording and self.config.record_auto_audio:
                     self.audio_monitor.start()
                 else:
                     self.audio_monitor.stop()
+                    self.record_state.auto_armed = False
                     self.record_state.audio_hint = ""
             self._sync_record_overlay()
         elif field in (
@@ -913,6 +931,13 @@ class DbdOverlayApp:
             "record_scale",
             "record_margin",
         ):
+            if not self.demo and field == "show_recording":
+                if self.config.show_recording and self.config.record_auto_audio:
+                    self.audio_monitor.start()
+                else:
+                    self.audio_monitor.stop()
+                    self.record_state.auto_armed = False
+                    self.record_state.audio_hint = ""
             self._schedule_record_rebuild()
         elif field in (
             "show_history",
@@ -1042,9 +1067,13 @@ class DbdOverlayApp:
             if queued != self.record_state.queued_uploads:
                 self.record_state.queued_uploads = queued
                 badge_changed = True
-            hint = self.audio_monitor.current_hint(now) if self.config.record_audio_experiment else ""
+            hint = self.audio_monitor.current_hint(now) if self.config.record_auto_audio else ""
             if hint != self.record_state.audio_hint:
                 self.record_state.audio_hint = hint
+                badge_changed = True
+            armed = self.audio_monitor.is_connected() if self.config.record_auto_audio else False
+            if armed != self.record_state.auto_armed:
+                self.record_state.auto_armed = armed
                 badge_changed = True
 
         if badge_changed:

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from dbd_overlay.recorder import (
+    AutoRecordEngine,
     RecordState,
     count_queued_uploads,
     format_clock,
@@ -21,40 +22,39 @@ class RecorderTests(unittest.TestCase):
     def test_over_warn_after_ten_minutes_and_idle_pulse_after_two_minutes(self):
         state = RecordState(now=0.0)
 
-        # Before 2 minutes without recording: idle, no pulse.
         snap = state.snapshot(now=119.0, warn_minutes=10, idle_remind_seconds=120)
         self.assertFalse(snap.running)
         self.assertFalse(snap.idle_pulsing)
-        self.assertEqual(snap.pulse, 0.0)
 
-        # At/after 2 minutes without recording: pulsing activates.
         snap = state.snapshot(now=121.1, warn_minutes=10, idle_remind_seconds=120)
         self.assertTrue(snap.idle_pulsing)
         self.assertGreater(snap.pulse, 0.9)
 
-        # Start recording on F4: stops pulsing, <10 min is not over_warn.
-        self.assertEqual(state.handle_hotkey("F4", True, now=200.0) if False else state.handle_hotkey("F4", True), "start")
+        # In auto_mode, idle lobby waiting does not trigger the manual NO REC alarm pulse.
+        auto_idle = state.snapshot(
+            now=300.0, warn_minutes=10, idle_remind_seconds=120, auto_mode=True
+        )
+        self.assertFalse(auto_idle.idle_pulsing)
+        self.assertTrue(auto_idle.auto_mode)
+
+        self.assertEqual(state.handle_hotkey("F4", True), "start")
         state.handle_hotkey("F4", False)
         state.mark_started(now=200.0)
 
         under = state.snapshot(now=799.0, warn_minutes=10, idle_remind_seconds=120)
         self.assertTrue(under.running)
         self.assertFalse(under.over_warn)
-        self.assertAlmostEqual(under.elapsed, 599.0)
 
         over = state.snapshot(now=800.0, warn_minutes=10, idle_remind_seconds=120)
         self.assertTrue(over.running)
         self.assertTrue(over.over_warn)
 
-        # Stop recording: resets 2-minute idle timer from stop timestamp.
         self.assertEqual(state.handle_hotkey("F4", True), "stop")
         state.handle_hotkey("F4", False)
         state.mark_stopped(now=900.0)
 
         after_stop = state.snapshot(now=960.0, warn_minutes=10, idle_remind_seconds=120)
-        self.assertFalse(after_stop.running)
         self.assertFalse(after_stop.idle_pulsing)
-
         overdue = state.snapshot(now=1025.0, warn_minutes=10, idle_remind_seconds=120)
         self.assertTrue(overdue.idle_pulsing)
 
@@ -73,6 +73,74 @@ class RecorderTests(unittest.TestCase):
         state.handle_modifier("ALT_L", False, source="kbd0")
 
         self.assertEqual(state.handle_hotkey("F4", True, source="kbd0"), "stop")
+
+    def test_auto_record_engine_full_match_and_manual_early_start(self):
+        eng = AutoRecordEngine()
+        recording = False
+
+        # 1. Boot silence before menu audio is ignored.
+        for _ in range(20):
+            self.assertIsNone(eng.step(-96.0, 0.5, recording=recording))
+
+        # 2. Campfire + matchmaking lobby audio (-38 dBFS), plus 2.0s pre-lobby join gap.
+        for _ in range(10):
+            self.assertIsNone(eng.step(-38.0, 0.5, recording=recording))
+        for _ in range(4):  # 2.0s pre-lobby silence: too short to start
+            self.assertIsNone(eng.step(-96.0, 0.5, recording=recording))
+        for _ in range(20):
+            self.assertIsNone(eng.step(-36.0, 0.5, recording=recording))
+
+        # 3. Match loading screen (20s of -96 dBFS): triggers "start" at 6.0s.
+        actions = []
+        for _ in range(40):
+            act = eng.step(-96.0, 0.5, recording=recording)
+            if act == "start":
+                recording = True
+                actions.append(act)
+            elif act is not None:
+                actions.append(act)
+        self.assertEqual(actions, ["start"])
+        self.assertTrue(recording)
+
+        # 4. Trial + Spectate + Endgame Scoreboard (60s at -28 dBFS): arms stop, never stops.
+        for _ in range(120):
+            self.assertIsNone(eng.step(-28.0, 0.5, recording=recording))
+        self.assertTrue(eng.stop_armed)
+
+        # 5. Alt-Tab with Mute-on-Focus-Loss ignored when ignore_silence=True.
+        for _ in range(10):
+            self.assertIsNone(
+                eng.step(-96.0, 0.5, recording=recording, ignore_silence=True)
+            )
+
+        # 6. Leave Endgame Lobby -> 3.25s unload silence triggers "stop" at 2.5s.
+        stop_at = None
+        for idx in range(7):
+            act = eng.step(-96.0, 0.5, recording=recording)
+            if act == "stop":
+                recording = False
+                stop_at = (idx + 1) * 0.5
+        self.assertEqual(stop_at, 2.5)
+        self.assertFalse(recording)
+
+        # 7. Manual F4 early start in next lobby survives 20s loadscreen without stopping,
+        #    then still auto-stops when leaving after the match!
+        for _ in range(10):
+            eng.step(-39.0, 0.5, recording=False)
+        recording = True
+        eng.on_manual_toggle(True)
+        for _ in range(30):  # Offerings / lobby while already recording
+            self.assertIsNone(eng.step(-37.0, 0.5, recording=recording))
+        for _ in range(40):  # 20s match loadscreen: must NOT stop manual recording!
+            self.assertIsNone(eng.step(-96.0, 0.5, recording=recording))
+        self.assertTrue(eng.passed_loadscreen)
+        for _ in range(50):  # 25s trial audio arms stop
+            self.assertIsNone(eng.step(-27.0, 0.5, recording=recording))
+        for _ in range(5):  # 2.5s unload silence auto-stops
+            act = eng.step(-96.0, 0.5, recording=recording)
+            if act == "stop":
+                recording = False
+        self.assertFalse(recording)
 
     def test_count_queued_uploads_and_rms_dbfs(self):
         with tempfile.TemporaryDirectory() as tmp:

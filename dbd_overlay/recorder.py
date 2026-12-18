@@ -3,12 +3,15 @@ from __future__ import annotations
 import array
 import json
 import math
+import os
+import selectors
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +23,20 @@ DEFAULT_WARN_MINUTES = 10
 DEFAULT_IDLE_REMIND_SECONDS = 120
 PULSE_PERIOD_SECONDS = 2.2
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm"}
+
+# Calibrated from real dual-track DBD captures:
+# - Pre-lobby join silence is 1.75s-2.00s
+# - Match loading screen silence is 20s-35s (< -65 dBFS digital zero)
+# - Active lobby, gameplay, spectate & endgame scoreboard stay >= -45 dBFS continuously
+# - Post-scoreboard leave-to-menu unload silence is 3.25s (< -65 dBFS digital zero)
+SILENCE_DB = -62.0
+ACTIVE_DB = -55.0
+MIN_MENU_AUDIO_SEC = 2.5
+LOADSCREEN_START_SEC = 6.0
+TRIAL_ARM_STOP_SEC = 20.0
+MANUAL_MIDMATCH_ARM_SEC = 60.0
+UNLOAD_STOP_SEC = 2.5
+GAME_EXIT_STOP_SEC = 3.0
 
 
 def format_clock(seconds: float) -> str:
@@ -63,6 +80,28 @@ def rms_dbfs_s16le(pcm_bytes: bytes) -> float:
     return max(-96.0, 20.0 * math.log10(math.sqrt(mean_sq) / 32768.0))
 
 
+def is_dbd_focused() -> bool:
+    """Check if Dead by Daylight is focused on niri or KWin (fallback True if unknown)."""
+    if shutil.which("niri") and os.environ.get("NIRI_SOCKET"):
+        try:
+            res = subprocess.run(
+                ["niri", "msg", "-j", "focused-window"],
+                capture_output=True,
+                text=True,
+                timeout=0.4,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                win = json.loads(res.stdout)
+                if not win:
+                    return False
+                app_id = str(win.get("app_id") or "").lower()
+                title = str(win.get("title") or "").lower()
+                return "381210" in app_id or "deadbydaylight" in title or "dead by daylight" in title
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return True
+    return True
+
+
 @dataclass(frozen=True)
 class RecordSnapshot:
     running: bool = False
@@ -72,6 +111,8 @@ class RecordSnapshot:
     idle_pulsing: bool = False
     pulse: float = 0.0
     queued_uploads: int = 0
+    auto_mode: bool = False
+    auto_armed: bool = False
     audio_hint: str = ""
     status: str = ""
 
@@ -86,6 +127,7 @@ class RecordState:
         self._hotkey_sources: dict[str, set[str]] = {}
         self._mod_sources: dict[str, set[str]] = {}
         self.queued_uploads: int = 0
+        self.auto_armed: bool = False
         self.audio_hint: str = ""
         self.status: str = ""
 
@@ -154,6 +196,7 @@ class RecordState:
         *,
         warn_minutes: int = DEFAULT_WARN_MINUTES,
         idle_remind_seconds: int = DEFAULT_IDLE_REMIND_SECONDS,
+        auto_mode: bool = False,
     ) -> RecordSnapshot:
         ts = time.monotonic() if now is None else now
         warn_sec = max(1, int(warn_minutes)) * 60.0
@@ -169,12 +212,15 @@ class RecordState:
                 idle_pulsing=False,
                 pulse=0.0,
                 queued_uploads=self.queued_uploads,
+                auto_mode=auto_mode,
+                auto_armed=self.auto_armed,
                 audio_hint=self.audio_hint,
                 status=self.status,
             )
 
         idle_elapsed = max(0.0, ts - self._stopped_at)
-        pulsing = idle_elapsed >= remind_sec
+        # In Auto-Record mode, waiting in matchmaking lobby is expected — no red alarm pulse.
+        pulsing = (not auto_mode) and idle_elapsed >= remind_sec
         pulse = 0.0
         if pulsing:
             phase = ((idle_elapsed - remind_sec) / PULSE_PERIOD_SECONDS) * 2.0 * math.pi
@@ -188,9 +234,101 @@ class RecordState:
             idle_pulsing=pulsing,
             pulse=pulse,
             queued_uploads=self.queued_uploads,
+            auto_mode=auto_mode,
+            auto_armed=self.auto_armed,
             audio_hint=self.audio_hint,
             status=self.status,
         )
+
+
+class AutoRecordEngine:
+    """Deterministic DBD silence-gate state machine for auto-start and auto-stop."""
+
+    def __init__(self) -> None:
+        self.seen_game_audio_sec: float = 0.0
+        self.silence_sec: float = 0.0
+        self.passed_loadscreen: bool = False
+        self.trial_audio_sec: float = 0.0
+        self.loud_match_sec: float = 0.0
+        self.stop_armed: bool = False
+        self.missing_game_sec: float = 0.0
+        self.manual_stop_cooldown: bool = False
+
+    def on_manual_toggle(self, started: bool) -> None:
+        self.silence_sec = 0.0
+        self.passed_loadscreen = False
+        self.trial_audio_sec = 0.0
+        self.loud_match_sec = 0.0
+        self.stop_armed = False
+        self.missing_game_sec = 0.0
+        self.manual_stop_cooldown = not started
+
+    def _reset_after_stop(self) -> None:
+        self.seen_game_audio_sec = 0.0
+        self.silence_sec = 0.0
+        self.passed_loadscreen = False
+        self.trial_audio_sec = 0.0
+        self.loud_match_sec = 0.0
+        self.stop_armed = False
+        self.missing_game_sec = 0.0
+        self.manual_stop_cooldown = False
+
+    def step(
+        self,
+        dbfs: float,
+        dt: float,
+        *,
+        recording: bool,
+        dbd_running: bool = True,
+        ignore_silence: bool = False,
+    ) -> str | None:
+        if not dbd_running:
+            self.silence_sec = 0.0
+            if recording and (self.passed_loadscreen or self.stop_armed):
+                self.missing_game_sec += dt
+                if self.missing_game_sec >= GAME_EXIT_STOP_SEC:
+                    self._reset_after_stop()
+                    return "stop"
+            return None
+
+        self.missing_game_sec = 0.0
+
+        if dbfs > ACTIVE_DB:
+            self.seen_game_audio_sec += dt
+            self.silence_sec = 0.0
+            self.manual_stop_cooldown = False
+            if recording:
+                if self.passed_loadscreen:
+                    self.trial_audio_sec += dt
+                    if self.trial_audio_sec >= TRIAL_ARM_STOP_SEC:
+                        self.stop_armed = True
+                if dbfs > -33.0:
+                    self.loud_match_sec += dt
+                    if self.loud_match_sec >= MANUAL_MIDMATCH_ARM_SEC:
+                        self.stop_armed = True
+            return None
+
+        if dbfs < SILENCE_DB:
+            if ignore_silence:
+                return None
+            self.silence_sec += dt
+
+            if recording and self.stop_armed and self.silence_sec >= UNLOAD_STOP_SEC:
+                self._reset_after_stop()
+                return "stop"
+
+            if (
+                self.seen_game_audio_sec >= MIN_MENU_AUDIO_SEC
+                and not self.manual_stop_cooldown
+                and not self.passed_loadscreen
+                and self.silence_sec >= LOADSCREEN_START_SEC
+            ):
+                self.passed_loadscreen = True
+                self.trial_audio_sec = 0.0
+                if not recording:
+                    return "start"
+
+        return None
 
 
 def _resolve_mic_input(preferred_source: str = DEFAULT_MIC_SOURCE) -> str:
@@ -362,19 +500,25 @@ class GsrRecorder:
             self._log_handle = None
 
 
-class AudioExperimentMonitor:
-    """Experimental passive PipeWire listener for Dead by Daylight game audio.
+class AudioAutoMonitor:
+    """Monitors all Dead by Daylight PipeWire sink-inputs for auto-start/stop."""
 
-    Logs RMS dB transitions (loadscreen silence -> match start stinger / idle)
-    to audio-events.jsonl and surfaces non-destructive hints in the overlay.
-    """
-
-    def __init__(self, state_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        is_recording: Callable[[], bool] | None = None,
+        on_trigger: Callable[[str], None] | None = None,
+        state_dir: Path | None = None,
+    ) -> None:
         self.state_dir = state_dir or default_state_dir()
+        self._is_recording = is_recording or (lambda: False)
+        self._on_trigger = on_trigger
+        self.engine = AutoRecordEngine()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._hint: str = ""
         self._hint_until: float = 0.0
+        self._connected: bool = False
+        self._unfocused_has_audio: bool = False
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -382,12 +526,20 @@ class AudioExperimentMonitor:
             return
         self._stop.clear()
         self._thread = threading.Thread(
-            target=self._run, name="dbd-audio-experiment", daemon=True
+            target=self._run, name="dbd-audio-auto", daemon=True
         )
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+
+    def notify_manual_toggle(self, started: bool) -> None:
+        with self._lock:
+            self.engine.on_manual_toggle(started)
+
+    def is_connected(self) -> bool:
+        with self._lock:
+            return self._connected
 
     def current_hint(self, now: float | None = None) -> str:
         ts = time.monotonic() if now is None else now
@@ -397,26 +549,27 @@ class AudioExperimentMonitor:
             self._hint = ""
             return ""
 
-    def _set_hint(self, text: str, duration: float = 12.0) -> None:
+    def _set_hint(self, text: str, duration: float = 8.0) -> None:
         with self._lock:
             self._hint = text
             self._hint_until = time.monotonic() + duration
 
-    def _log_event(self, event: str, dbfs: float, quiet_sec: float) -> None:
+    def _log_event(self, event: str, dbfs: float, silence_sec: float) -> None:
         try:
             self.state_dir.mkdir(parents=True, exist_ok=True)
             record = {
                 "ts": datetime.now().isoformat(timespec="milliseconds"),
                 "event": event,
                 "dbfs": round(dbfs, 1),
-                "quiet_sec": round(quiet_sec, 1),
+                "silence_sec": round(silence_sec, 2),
             }
             with (self.state_dir / "audio-events.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record) + "\n")
         except OSError:
             pass
 
-    def _find_dbd_sink_input(self) -> int | None:
+    @staticmethod
+    def find_dbd_sink_inputs() -> list[int]:
         try:
             res = subprocess.run(
                 ["pactl", "-f", "json", "list", "sink-inputs"],
@@ -425,83 +578,169 @@ class AudioExperimentMonitor:
                 timeout=1.0,
             )
             if res.returncode != 0:
-                return None
+                return []
             items = json.loads(res.stdout)
         except (FileNotFoundError, subprocess.TimeoutExpired, OSError, ValueError):
-            return None
+            return []
 
+        found: list[int] = []
         for item in items:
             props = item.get("properties") or {}
             app_name = str(props.get("application.name", "")).lower()
             binary = str(props.get("application.process.binary", "")).lower()
-            if "dead by daylight" in app_name or "deadbydaylight" in binary:
+            node_name = str(props.get("node.name", "")).lower()
+            if (
+                "dead by daylight" in app_name
+                or "dead by daylight" in node_name
+                or "deadbydaylight" in binary
+            ):
                 idx = item.get("index")
                 if isinstance(idx, int):
-                    return idx
-        return None
+                    found.append(idx)
+        return found
 
     def _run(self) -> None:
-        # 16 kHz * 1ch * 2 bytes * 0.5s = 16000 bytes per window
-        window_bytes = 16000
-        while not self._stop.is_set():
-            sink_idx = self._find_dbd_sink_input()
-            if sink_idx is None or shutil.which("parec") is None:
-                self._stop.wait(3.0)
-                continue
+        if shutil.which("parec") is None:
+            return
 
-            try:
-                proc = subprocess.Popen(
-                    [
-                        "parec",
-                        "--format=s16le",
-                        "--rate=16000",
-                        "--channels=1",
-                        f"--monitor-stream={sink_idx}",
-                    ],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                )
-            except OSError:
-                self._stop.wait(3.0)
-                continue
+        selector = selectors.DefaultSelector()
+        streams: dict[int, subprocess.Popen] = {}
+        buffers: dict[int, bytearray] = {}
+        last_scan = 0.0
+        last_focus_probe = 0.0
 
-            quiet_sec = 0.0
-            burst_sec = 0.0
-            armed_after_silence = False
-            reported_idle = False
-            try:
-                assert proc.stdout is not None
-                while not self._stop.is_set():
-                    chunk = proc.stdout.read(window_bytes)
-                    if len(chunk) < window_bytes:
-                        break
-                    db = rms_dbfs_s16le(chunk)
-                    if db < -45.0:
-                        quiet_sec += 0.5
-                        burst_sec = 0.0
-                        if quiet_sec >= 4.0:
-                            armed_after_silence = True
-                        if quiet_sec >= 15.0 and not reported_idle:
-                            reported_idle = True
-                            self._set_hint("♪ STILL", 10.0)
-                            self._log_event("sustained_silence", db, quiet_sec)
-                    else:
-                        reported_idle = False
-                        if armed_after_silence and db > -27.0:
-                            burst_sec += 0.5
-                            if burst_sec >= 1.5:
-                                self._set_hint("♪ START?", 14.0)
-                                self._log_event("candidate_start_after_load", db, quiet_sec)
-                                armed_after_silence = False
-                                quiet_sec = 0.0
-                                burst_sec = 0.0
-                        elif db > -34.0 and quiet_sec < 4.0:
-                            quiet_sec = 0.0
-            finally:
+        def _close_stream(idx: int) -> None:
+            proc = streams.pop(idx, None)
+            buffers.pop(idx, None)
+            if proc is None:
+                return
+            if proc.stdout is not None:
                 try:
-                    proc.terminate()
-                    proc.wait(timeout=1.0)
-                except (subprocess.TimeoutExpired, OSError):
+                    selector.unregister(proc.stdout)
+                except (KeyError, ValueError, OSError):
+                    pass
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.5)
+            except (subprocess.TimeoutExpired, OSError):
+                try:
                     proc.kill()
-            self._stop.wait(1.5)
+                except OSError:
+                    pass
+
+        try:
+            while not self._stop.is_set():
+                now = time.monotonic()
+                if now - last_scan >= 2.5:
+                    last_scan = now
+                    wanted = set(self.find_dbd_sink_inputs())
+                    for existing in list(streams):
+                        if existing not in wanted or streams[existing].poll() is not None:
+                            _close_stream(existing)
+                    for idx in wanted:
+                        if idx in streams:
+                            continue
+                        try:
+                            proc = subprocess.Popen(
+                                [
+                                    "parec",
+                                    "--format=s16le",
+                                    "--rate=16000",
+                                    "--channels=1",
+                                    "--latency-msec=40",
+                                    f"--monitor-stream={idx}",
+                                ],
+                                stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL,
+                            )
+                            assert proc.stdout is not None
+                            os.set_blocking(proc.stdout.fileno(), False)
+                            selector.register(proc.stdout, selectors.EVENT_READ, idx)
+                            streams[idx] = proc
+                            buffers[idx] = bytearray()
+                        except OSError:
+                            pass
+                    with self._lock:
+                        self._connected = bool(streams)
+
+                if not streams:
+                    rec_now = self._is_recording()
+                    with self._lock:
+                        action = self.engine.step(
+                            -96.0, 0.5, recording=rec_now, dbd_running=False
+                        )
+                    if action == "stop" and self._on_trigger is not None:
+                        self._set_hint("AUTO STOP", 8.0)
+                        self._log_event("auto_stop_game_exit", -96.0, 0.0)
+                        self._on_trigger("stop")
+                    self._stop.wait(0.5)
+                    continue
+
+                window_end = time.monotonic() + 0.5
+                while not self._stop.is_set():
+                    rem = window_end - time.monotonic()
+                    if rem <= 0:
+                        break
+                    for key, _ in selector.select(timeout=min(0.1, rem)):
+                        idx = key.data
+                        fd = key.fd
+                        try:
+                            chunk = os.read(fd, 32768)
+                        except BlockingIOError:
+                            continue
+                        except OSError:
+                            chunk = b""
+                        if not chunk:
+                            _close_stream(idx)
+                        elif idx in buffers:
+                            buffers[idx].extend(chunk)
+
+                if self._stop.is_set():
+                    break
+
+                max_db = -96.0
+                for idx, buf in buffers.items():
+                    if len(buf) >= 800:
+                        max_db = max(max_db, rms_dbfs_s16le(bytes(buf)))
+                    buf.clear()
+
+                # Learn automatically whether DBD plays audio while unfocused.
+                if not self._unfocused_has_audio and max_db > ACTIVE_DB:
+                    t_now = time.monotonic()
+                    if t_now - last_focus_probe >= 2.0:
+                        last_focus_probe = t_now
+                        if not is_dbd_focused():
+                            self._unfocused_has_audio = True
+
+                ignore_silence = False
+                if max_db < SILENCE_DB and not self._unfocused_has_audio:
+                    if not is_dbd_focused():
+                        ignore_silence = True
+
+                rec_now = self._is_recording()
+                with self._lock:
+                    sil_before = self.engine.silence_sec
+                    action = self.engine.step(
+                        max_db,
+                        0.5,
+                        recording=rec_now,
+                        dbd_running=True,
+                        ignore_silence=ignore_silence,
+                    )
+                    sil_after = self.engine.silence_sec
+
+                if action == "start" and self._on_trigger is not None:
+                    self._set_hint("AUTO REC", 8.0)
+                    self._log_event("auto_start_loadscreen", max_db, sil_after)
+                    self._on_trigger("start")
+                elif action == "stop" and self._on_trigger is not None:
+                    self._set_hint("AUTO SAVE", 8.0)
+                    self._log_event("auto_stop_leave_lobby", max_db, sil_before + 0.5)
+                    self._on_trigger("stop")
+        finally:
+            for idx in list(streams):
+                _close_stream(idx)
+            selector.close()
+            with self._lock:
+                self._connected = False

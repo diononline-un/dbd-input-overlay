@@ -52,7 +52,7 @@ record_toggle_key = "F4"
 record_warn_minutes = 10
 record_idle_remind_sec = 120
 record_mic = "default_input"
-record_audio_experiment = false
+record_auto_audio = false
 
 # Optional device filters, matched against the evdev device name
 # keyboard_device = "Keychron"
