@@ -55,6 +55,17 @@ class ChaseLayout:
     chips: tuple[Rect, ...]
 
 
+@dataclass(frozen=True)
+class RecordLayout:
+    scale: float
+    card_width: float
+    card_height: float
+    window_width: float
+    window_height: float
+    pill_rect: Rect
+    badge_rect: Rect | None
+
+
 PAD = 10.0
 KEY = 20.0
 GAP = 4.0
@@ -86,6 +97,13 @@ CHASE_ROW_GAP = 5.0
 CHASE_CHIP_W = 42.0
 CHASE_CHIP_H = 17.0
 CHASE_CHIP_GAP = 4.0
+
+REC_PAD_X = 8.0
+REC_PAD_Y = 7.0
+REC_PILL_W = 96.0
+REC_PILL_H = 24.0
+REC_BADGE_GAP = 5.0
+REC_BADGE_W = 56.0
 
 
 def build_layout(
@@ -289,4 +307,44 @@ def build_chase_layout(
         timer_rect=timer_rect,
         info_rect=info_rect,
         chips=tuple(chips),
+    )
+
+
+def build_record_layout(
+    scale: float = 1.0,
+    show_badge: bool = False,
+) -> RecordLayout:
+    pill_rect = Rect(REC_PAD_X, REC_PAD_Y, REC_PILL_W, REC_PILL_H)
+    right = pill_rect.x + pill_rect.w
+    badge_rect: Rect | None = None
+    if show_badge:
+        badge_rect = Rect(
+            right + REC_BADGE_GAP,
+            REC_PAD_Y + 1.5,
+            REC_BADGE_W,
+            REC_PILL_H - 3.0,
+        )
+        right = badge_rect.x + badge_rect.w
+
+    card_width = right + REC_PAD_X
+    card_height = REC_PAD_Y * 2 + REC_PILL_H
+
+    if scale != 1.0:
+        def scaled(rect: Rect) -> Rect:
+            return Rect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale)
+
+        pill_rect = scaled(pill_rect)
+        if badge_rect is not None:
+            badge_rect = scaled(badge_rect)
+        card_width *= scale
+        card_height *= scale
+
+    return RecordLayout(
+        scale=scale,
+        card_width=card_width,
+        card_height=card_height,
+        window_width=card_width + SHADOW * 2 * scale,
+        window_height=card_height + SHADOW * 2 * scale,
+        pill_rect=pill_rect,
+        badge_rect=badge_rect,
     )

@@ -87,6 +87,7 @@ class SettingsWindow:
         self._anchor_buttons: dict[str, Gtk.ToggleButton] = {}
         self._history_anchor_buttons: dict[str, Gtk.ToggleButton] = {}
         self._chase_anchor_buttons: dict[str, Gtk.ToggleButton] = {}
+        self._record_anchor_buttons: dict[str, Gtk.ToggleButton] = {}
         self._hotkey_dropdowns: dict[str, Gtk.DropDown] = {}
         self._swatch_buttons: list[tuple[str, Gtk.Button]] = []
 
@@ -473,6 +474,102 @@ class SettingsWindow:
         chase_scale_box.append(self.chase_scale_scale)
         content.append(chase_scale_box)
 
+        content.append(self._section("Match-Recording (GSR → Google Drive)"))
+        content.append(self._switch_row("Recording-Overlay & Hotkey aktiv", "show_recording"))
+
+        rec_hk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        rec_hk_label = Gtk.Label(label="Hotkey Aufnahme Start / Stop", xalign=0)
+        rec_hk_label.set_hexpand(True)
+        rec_dropdown = Gtk.DropDown.new_from_strings(list(F_KEYS))
+        rec_dropdown.connect("notify::selected", self._on_hotkey_changed, "record_toggle_key")
+        rec_hk_row.append(rec_hk_label)
+        rec_hk_row.append(rec_dropdown)
+        self._hotkey_dropdowns["record_toggle_key"] = rec_dropdown
+        content.append(rec_hk_row)
+
+        rec_warn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        rec_warn_label = Gtk.Label(label="Farbwechsel ab (Minuten)", xalign=0)
+        rec_warn_label.set_hexpand(True)
+        self.record_warn_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 30, 1)
+        self.record_warn_scale.set_draw_value(True)
+        self.record_warn_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.record_warn_scale.set_digits(0)
+        self.record_warn_scale.set_hexpand(True)
+        self.record_warn_scale.connect("value-changed", self._on_record_warn_changed)
+        rec_warn_row.append(rec_warn_label)
+        rec_warn_row.append(self.record_warn_scale)
+        content.append(rec_warn_row)
+
+        rec_idle_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        rec_idle_label = Gtk.Label(label="Pulsieren ohne REC nach (Sek.)", xalign=0)
+        rec_idle_label.set_hexpand(True)
+        self.record_idle_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 15, 600, 15)
+        self.record_idle_scale.set_draw_value(True)
+        self.record_idle_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.record_idle_scale.set_digits(0)
+        self.record_idle_scale.set_hexpand(True)
+        self.record_idle_scale.connect("value-changed", self._on_record_idle_changed)
+        rec_idle_row.append(rec_idle_label)
+        rec_idle_row.append(self.record_idle_scale)
+        content.append(rec_idle_row)
+
+        content.append(
+            self._switch_row(
+                "Audio-Trigger-Experiment (DBD-Sound passiv loggen)",
+                "record_audio_experiment",
+            )
+        )
+
+        rec_hint = Gtk.Label(
+            label="Nimmt DBD + Discord + Mikrofon (Spur 1) sowie reinen DBD-Sound (Spur 2) in qp-ultra auf und schiebt fertige MP4s in die Google-Drive-Queue.",
+            xalign=0,
+        )
+        rec_hint.add_css_class("dbd-hint")
+        rec_hint.set_wrap(True)
+        content.append(rec_hint)
+
+        content.append(self._section("Recording-Position & Größe"))
+        rec_grid = Gtk.Grid(row_spacing=6, column_spacing=6, halign=Gtk.Align.CENTER)
+        rec_active_btn = None
+        for index, anchor in enumerate(ANCHORS):
+            button = Gtk.ToggleButton(label=ARROWS[anchor])
+            button.add_css_class("anchor")
+            button.set_tooltip_text(f"Recording: {anchor.replace('-', ' ')}")
+            if rec_active_btn is None:
+                rec_active_btn = button
+            else:
+                button.set_group(rec_active_btn)
+            button.connect("toggled", self._on_record_anchor_toggled, anchor)
+            rec_grid.attach(button, index % 3, index // 3, 1, 1)
+            self._record_anchor_buttons[anchor] = button
+        content.append(rec_grid)
+
+        rec_margin_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        rec_margin_label = Gtk.Label(label="Recording-Randabstand", xalign=0)
+        rec_margin_label.set_hexpand(True)
+        self.record_margin_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 80, 1)
+        self.record_margin_scale.set_draw_value(True)
+        self.record_margin_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.record_margin_scale.set_digits(0)
+        self.record_margin_scale.set_hexpand(True)
+        self.record_margin_scale.connect("value-changed", self._on_record_margin_changed)
+        rec_margin_box.append(rec_margin_label)
+        rec_margin_box.append(self.record_margin_scale)
+        content.append(rec_margin_box)
+
+        rec_scale_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        rec_scale_label = Gtk.Label(label="Recording-Größe", xalign=0)
+        rec_scale_label.set_hexpand(True)
+        self.record_scale_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.6, 2.0, 0.05)
+        self.record_scale_scale.set_draw_value(True)
+        self.record_scale_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.record_scale_scale.set_digits(2)
+        self.record_scale_scale.set_hexpand(True)
+        self.record_scale_scale.connect("value-changed", self._on_record_scale_changed)
+        rec_scale_box.append(rec_scale_label)
+        rec_scale_box.append(self.record_scale_scale)
+        content.append(rec_scale_box)
+
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.status = Gtk.Label(label="Änderungen werden automatisch gespeichert.", xalign=0)
         self.status.add_css_class("dbd-hint")
@@ -553,6 +650,8 @@ class SettingsWindow:
                 button.set_active(anchor == self.config.history_anchor)
             for anchor, button in self._chase_anchor_buttons.items():
                 button.set_active(anchor == self.config.chase_anchor)
+            for anchor, button in self._record_anchor_buttons.items():
+                button.set_active(anchor == self.config.record_anchor)
 
             self.margin_scale.set_value(self.config.margin)
             self.scale_scale.set_value(self.config.scale)
@@ -563,6 +662,10 @@ class SettingsWindow:
             self.chase_limit_scale.set_value(self.config.chase_limit)
             self.chase_margin_scale.set_value(self.config.chase_margin)
             self.chase_scale_scale.set_value(self.config.chase_scale)
+            self.record_warn_scale.set_value(self.config.record_warn_minutes)
+            self.record_idle_scale.set_value(self.config.record_idle_remind_sec)
+            self.record_margin_scale.set_value(self.config.record_margin)
+            self.record_scale_scale.set_value(self.config.record_scale)
             for field, dropdown in self._hotkey_dropdowns.items():
                 val = getattr(self.config, field)
                 dropdown.set_selected(F_KEYS.index(val) if val in F_KEYS else 0)
@@ -762,6 +865,36 @@ class SettingsWindow:
         self.config.chase_scale = round(scale.get_value(), 2)
         self.on_change("chase_scale")
 
+    def _on_record_warn_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.record_warn_minutes = int(round(scale.get_value()))
+        self.on_change("record_warn_minutes")
+
+    def _on_record_idle_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.record_idle_remind_sec = int(round(scale.get_value()))
+        self.on_change("record_idle_remind_sec")
+
+    def _on_record_anchor_toggled(self, button: Gtk.ToggleButton, anchor: str) -> None:
+        if self._updating or not button.get_active():
+            return
+        self.config.record_anchor = anchor
+        self.on_change("record_anchor")
+
+    def _on_record_margin_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.record_margin = int(round(scale.get_value()))
+        self.on_change("record_margin")
+
+    def _on_record_scale_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.record_scale = round(scale.get_value(), 2)
+        self.on_change("record_scale")
+
     def _reset(self) -> None:
         defaults = Config()
         for field in (
@@ -794,6 +927,14 @@ class SettingsWindow:
             "chase_toggle_key",
             "chase_cancel_key",
             "chase_reset_key",
+            "show_recording",
+            "record_anchor",
+            "record_scale",
+            "record_margin",
+            "record_toggle_key",
+            "record_warn_minutes",
+            "record_idle_remind_sec",
+            "record_audio_experiment",
         ):
             setattr(self.config, field, getattr(defaults, field))
         self._load_controls()

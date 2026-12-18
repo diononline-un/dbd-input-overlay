@@ -47,9 +47,22 @@ from .history import (  # noqa: E402
     load_api_token,
     store_api_token,
 )
-from .layout import SHADOW, build_chase_layout, build_history_layout, build_layout  # noqa: E402
+from .layout import (  # noqa: E402
+    SHADOW,
+    build_chase_layout,
+    build_history_layout,
+    build_layout,
+    build_record_layout,
+)
 from .position import ANCHORS, anchor_origin  # noqa: E402
-from .render import ChaseRenderer, HistoryRenderer, OverlayRenderer  # noqa: E402
+from .recorder import (  # noqa: E402
+    AudioExperimentMonitor,
+    GsrRecorder,
+    RecordSnapshot,
+    RecordState,
+    count_queued_uploads,
+)
+from .render import ChaseRenderer, HistoryRenderer, OverlayRenderer, RecordRenderer  # noqa: E402
 from .settings import SettingsWindow  # noqa: E402
 from .state import OverlayState  # noqa: E402
 
@@ -94,6 +107,9 @@ class DbdOverlayApp:
         self.no_settings = no_settings
         self.state = OverlayState()
         self.chase_state = ChaseState()
+        self.record_state = RecordState()
+        self.gsr_recorder = GsrRecorder()
+        self.audio_monitor = AudioExperimentMonitor()
         self.reader: InputReader | None = None
         self.demo_source = DemoSource() if demo else None
         self.events: queue.Queue = queue.Queue()
@@ -107,15 +123,22 @@ class DbdOverlayApp:
         self.chase_window: Gtk.Window | None = None
         self.chase_area: Gtk.DrawingArea | None = None
         self.chase_renderer: ChaseRenderer | None = None
+        self.record_window: Gtk.Window | None = None
+        self.record_area: Gtk.DrawingArea | None = None
+        self.record_renderer: RecordRenderer | None = None
         self.settings: SettingsWindow | None = None
         self._layout = None
         self._history_size: tuple[int, int] = (0, 0)
         self._chase_size: tuple[int, int] = (0, 0)
+        self._record_size: tuple[int, int] = (0, 0)
         self._last_tick = time.monotonic()
+        self._last_rec_poll = 0.0
+        self._last_rec_second = -1
         self._runtime_started = False
         self._rebuild_source = 0
         self._history_rebuild_source = 0
         self._chase_rebuild_source = 0
+        self._record_rebuild_source = 0
         self._save_source = 0
         self._hover_close = False
         self._css_installed = False
@@ -147,6 +170,8 @@ class DbdOverlayApp:
                 self._create_history_overlay(app)
             if self.config.show_chase:
                 self._create_chase_overlay(app)
+            if self.config.show_recording:
+                self._create_record_overlay(app)
             if not self.no_settings:
                 self._show_settings(app)
         else:
@@ -158,6 +183,7 @@ class DbdOverlayApp:
         self._runtime_started = True
         if self.demo:
             self.chase_state.seed_demo()
+            self.record_state.seed_demo()
         else:
             self.reader = InputReader(
                 self.events,
@@ -165,6 +191,8 @@ class DbdOverlayApp:
                 mouse_hint=self.config.mouse_device,
             )
             self.reader.start()
+            if self.config.record_audio_experiment:
+                self.audio_monitor.start()
         self.history_poller = HistoryPoller(
             token=load_api_token(),
             limit=self.config.history_limit,
@@ -548,6 +576,157 @@ class DbdOverlayApp:
             if self.chase_area is not None:
                 self.chase_area.queue_draw()
 
+    def _record_snapshot(self, now: float | None = None) -> RecordSnapshot:
+        return self.record_state.snapshot(
+            now,
+            warn_minutes=self.config.record_warn_minutes,
+            idle_remind_seconds=self.config.record_idle_remind_sec,
+        )
+
+    @staticmethod
+    def _record_has_badge(snap: RecordSnapshot) -> bool:
+        return bool(snap.status or snap.audio_hint or snap.queued_uploads > 0)
+
+    def _create_record_overlay(self, app: Gtk.Application) -> bool:
+        if not self.config.show_recording:
+            self._destroy_record_overlay()
+            return True
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+
+        self._install_overlay_css(display)
+        if not self.demo:
+            self.record_state.queued_uploads = count_queued_uploads(self.gsr_recorder.queue_dir)
+        snapshot = self._record_snapshot()
+        show_badge = self._record_has_badge(snapshot)
+        base_layout = build_record_layout(1.0, show_badge)
+        scaled_layout = build_record_layout(self.config.record_scale, show_badge)
+        window_width = int(round(scaled_layout.window_width))
+        window_height = int(round(scaled_layout.window_height))
+
+        window = Gtk.Window(application=app)
+        window.add_css_class("dbd-overlay")
+        window.set_title("dbd-input-overlay-record")
+        window.set_decorated(False)
+        window.set_resizable(False)
+        window.set_can_focus(False)
+        window.set_default_size(window_width, window_height)
+
+        area = Gtk.DrawingArea()
+        area.set_content_width(window_width)
+        area.set_content_height(window_height)
+        area.set_draw_func(self._draw_record)
+        window.set_child(area)
+
+        Gtk4LayerShell.init_for_window(window)
+        Gtk4LayerShell.set_namespace(window, "dbd-input-overlay-record")
+        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
+        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
+        Gtk4LayerShell.set_exclusive_zone(window, -1)
+        Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
+
+        monitor = self._resolve_monitor(display, self.config.output)
+        if monitor is not None:
+            Gtk4LayerShell.set_monitor(window, monitor)
+            geometry = monitor.get_geometry()
+            x, y = anchor_origin(
+                self.config.record_anchor,
+                geometry.width,
+                geometry.height,
+                window_width,
+                window_height,
+                self.config.record_margin,
+            )
+        else:
+            x = y = self.config.record_margin
+
+        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
+        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+
+        self.record_window = window
+        self.record_area = area
+        self.record_renderer = RecordRenderer(
+            snapshot, self.config, base_layout, self.config.record_scale
+        )
+        self._record_size = (window_width, window_height)
+
+        window.present()
+        GLib.idle_add(self._apply_record_input_region)
+        return True
+
+    def _destroy_record_overlay(self) -> None:
+        if self.record_window is not None:
+            self.record_window.destroy()
+        self.record_window = None
+        self.record_area = None
+        self.record_renderer = None
+        self._record_size = (0, 0)
+
+    def _rebuild_record_overlay(self) -> bool:
+        self._record_rebuild_source = 0
+        self._app.hold()
+        try:
+            self._destroy_record_overlay()
+            if self.config.show_recording:
+                self._create_record_overlay(self._app)
+        finally:
+            self._app.release()
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_record_rebuild(self) -> None:
+        if self._record_rebuild_source:
+            GLib.source_remove(self._record_rebuild_source)
+        self._record_rebuild_source = GLib.timeout_add(120, self._rebuild_record_overlay)
+
+    def _apply_record_input_region(self) -> bool:
+        if self.record_window is None:
+            return GLib.SOURCE_REMOVE
+        surface = self.record_window.get_surface()
+        if surface is None:
+            return GLib.SOURCE_CONTINUE
+        surface.set_input_region(cairo.Region())
+        surface.set_opaque_region(cairo.Region())
+        return GLib.SOURCE_REMOVE
+
+    def _sync_record_overlay(self, now: float | None = None) -> None:
+        if not self.config.show_recording:
+            return
+        snapshot = self._record_snapshot(now)
+        show_badge = self._record_has_badge(snapshot)
+        scaled = build_record_layout(self.config.record_scale, show_badge)
+        size = (int(round(scaled.window_width)), int(round(scaled.window_height)))
+        if self.record_window is None or size != self._record_size or self.record_renderer is None:
+            self._rebuild_record_overlay()
+        else:
+            self.record_renderer.snapshot = snapshot
+            self.record_renderer.layout = build_record_layout(1.0, show_badge)
+            if self.record_area is not None:
+                self.record_area.queue_draw()
+
+    def _toggle_recording(self, action: str) -> None:
+        if self.demo:
+            if action == "start":
+                self.record_state.mark_started()
+            else:
+                self.record_state.mark_stopped()
+            self._sync_record_overlay()
+            return
+
+        if action == "start":
+            target = self.config.output or _active_output_name() or "DP-1"
+            ok, err = self.gsr_recorder.start(target, self.config.record_mic)
+            if ok:
+                self.record_state.mark_started()
+            else:
+                self.record_state.mark_stopped(status=err)
+        else:
+            self.gsr_recorder.stop(wait=False)
+            self.record_state.mark_stopped()
+        self._last_rec_second = -1
+        self._sync_record_overlay()
+
     def _close_hit_rect(self) -> tuple[float, float, float, float] | None:
         if self._layout is None:
             return None
@@ -691,6 +870,7 @@ class DbdOverlayApp:
                 (self.renderer, self.area),
                 (self.history_renderer, self.history_area),
                 (self.chase_renderer, self.chase_area),
+                (self.record_renderer, self.record_area),
             ):
                 if renderer is not None:
                     renderer.config = self.config
@@ -715,6 +895,25 @@ class DbdOverlayApp:
             "chase_stats",
         ):
             self._schedule_chase_rebuild()
+        elif field in ("record_toggle_key", "record_warn_minutes", "record_idle_remind_sec"):
+            if self.record_renderer is not None:
+                self.record_renderer.config = self.config
+            self._sync_record_overlay()
+        elif field == "record_audio_experiment":
+            if not self.demo:
+                if self.config.record_audio_experiment:
+                    self.audio_monitor.start()
+                else:
+                    self.audio_monitor.stop()
+                    self.record_state.audio_hint = ""
+            self._sync_record_overlay()
+        elif field in (
+            "show_recording",
+            "record_anchor",
+            "record_scale",
+            "record_margin",
+        ):
+            self._schedule_record_rebuild()
         elif field in (
             "show_history",
             "history_anchor",
@@ -737,6 +936,7 @@ class DbdOverlayApp:
             self._schedule_rebuild()
             self._schedule_history_rebuild()
             self._schedule_chase_rebuild()
+            self._schedule_record_rebuild()
         else:
             self._schedule_rebuild()
         self._schedule_save()
@@ -803,6 +1003,10 @@ class DbdOverlayApp:
         if self.chase_renderer is not None:
             self.chase_renderer.draw(area, cr, width, height)
 
+    def _draw_record(self, area: Gtk.DrawingArea, cr: cairo.Context, width: int, height: int) -> None:
+        if self.record_renderer is not None:
+            self.record_renderer.draw(area, cr, width, height)
+
     def _tick(self) -> bool:
         now = time.monotonic()
         dt = min(0.1, now - self._last_tick)
@@ -822,7 +1026,40 @@ class DbdOverlayApp:
                 self.chase_renderer.snapshot = snap
                 if self.chase_area is not None:
                     self.chase_area.queue_draw()
+        if self.config.show_recording:
+            self._tick_recording(now)
         return GLib.SOURCE_CONTINUE
+
+    def _tick_recording(self, now: float) -> None:
+        badge_changed = False
+        if not self.demo and now - self._last_rec_poll >= 1.5:
+            self._last_rec_poll = now
+            exit_code = self.gsr_recorder.poll_unexpected_exit()
+            if exit_code is not None and self.record_state.running:
+                self.record_state.mark_stopped(now=now, status=f"GSR Exit {exit_code}")
+                badge_changed = True
+            queued = count_queued_uploads(self.gsr_recorder.queue_dir)
+            if queued != self.record_state.queued_uploads:
+                self.record_state.queued_uploads = queued
+                badge_changed = True
+            hint = self.audio_monitor.current_hint(now) if self.config.record_audio_experiment else ""
+            if hint != self.record_state.audio_hint:
+                self.record_state.audio_hint = hint
+                badge_changed = True
+
+        if badge_changed:
+            self._sync_record_overlay(now)
+            return
+
+        if self.record_renderer is None:
+            return
+        snap = self._record_snapshot(now)
+        sec = int(snap.elapsed) if snap.running else -1
+        if snap.idle_pulsing or (snap.running and sec != self._last_rec_second):
+            self._last_rec_second = sec
+            self.record_renderer.snapshot = snap
+            if self.record_area is not None:
+                self.record_area.queue_draw()
 
     def _drain_events(self) -> None:
         settings_open = self.settings is not None and self.settings.window.get_visible()
@@ -848,6 +1085,7 @@ class DbdOverlayApp:
                 self.state.add_scroll(action[1])
             elif kind == "mod":
                 self.chase_state.handle_modifier(action[1], action[2], source)
+                self.record_state.handle_modifier(action[1], action[2], source)
             elif kind == "hotkey":
                 if not action[2] or (self.config.show_chase and not settings_open):
                     outcome = self.chase_state.handle_hotkey(
@@ -860,6 +1098,15 @@ class DbdOverlayApp:
                     )
                     if outcome is not None:
                         self._sync_chase_overlay()
+                if not action[2] or (self.config.show_recording and not settings_open):
+                    rec_action = self.record_state.handle_hotkey(
+                        action[1],
+                        action[2],
+                        source,
+                        toggle_key=self.config.record_toggle_key,
+                    )
+                    if rec_action is not None:
+                        self._toggle_recording(rec_action)
 
     def _quit(self) -> bool:
         if self._save_source:
@@ -870,6 +1117,8 @@ class DbdOverlayApp:
             self.reader.stop()
         if self.history_poller is not None:
             self.history_poller.stop()
+        self.audio_monitor.stop()
+        self.gsr_recorder.stop(wait=True)
         self._app.quit()
         return GLib.SOURCE_REMOVE
 
@@ -879,6 +1128,8 @@ class DbdOverlayApp:
             self.reader.join(timeout=1.0)
         if self.history_poller is not None:
             self.history_poller.stop()
+        self.audio_monitor.stop()
+        self.gsr_recorder.stop(wait=True)
 
 
 def list_devices() -> int:
@@ -919,6 +1170,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--history", action="store_true", help="Show the Entity Tracker match history overlay")
     parser.add_argument("--history-palette", choices=PALETTES, help="Match history color mode")
     parser.add_argument("--chase", action="store_true", help="Show the manual Chase Timer overlay")
+    parser.add_argument("--recording", action="store_true", help="Show the Match Recording overlay")
     parser.add_argument("--no-settings", action="store_true", help="Start the overlay without the settings window")
     parser.add_argument("--keyboard", default="", help="Only use keyboards whose name contains this")
     parser.add_argument("--mouse", default="", help="Only use pointers whose name contains this")
@@ -975,6 +1227,8 @@ def main(argv: list[str] | None = None) -> int:
         config.history_palette = args.history_palette
     if args.chase:
         config.show_chase = True
+    if args.recording:
+        config.show_recording = True
     if args.keyboard:
         config.keyboard_device = args.keyboard
     if args.mouse:

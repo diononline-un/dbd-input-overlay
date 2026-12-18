@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-18 — Match-Recording-Overlay, Google-Drive-Queue und Audio-Experiment
+- Viertes unabhängiges Layer-Shell-Overlay für Match-Aufnahmen via `gpu-screen-recorder` (`F4` Start/Stop, parallel zum `gsr-ui`-Replay-Buffer nutzbar): Rot unter 10 Min., Amber-Farbwechsel ab 10 Min. (`record_warn_minutes`), pulsierende `NO REC`-Erinnerung nach 2 Min. ohne Aufnahme (`record_idle_remind_sec`) sowie Live-Badge für offene Cloud-Uploads (`↑ N UP`)
+- Dual-Track-Audio in `hevc_10bit` (`-bm qp -q ultra`, 1080p60): Spur 1 mischt `Dead by Daylight` + Discord (`WEBRTC VoiceEngine` + `discord`) + Mikrofon (`record_mic`); Spur 2 speichert isolierten DBD-Spielsound für Audio-Trigger-Kalibrierung und späteres Highlight-Cutting
+- Post-Save-Hook (`scripts/dbd-post-save.sh`) + `systemd --user`-Uploader (`scripts/dbd-upload-worker.sh`, `rclone move` mit Größen-/MD5-Validierung und `--bwlimit 18M`) + interaktiver Google-Drive-OAuth-Wizard (`scripts/setup-gdrive-wizard.sh`)
+- Experimenteller passiver PipeWire-Audio-Monitor (`record_audio_experiment`) und `scripts/dbd-audio-inspect.py` zur Auswertung markierter Test-Matches
+- 62 Unit-Tests grün; End-to-End mit `gpu-screen-recorder` auf `DP-1` verifiziert
+
 ## 2026-12-18 — Entity-Tracker-Match-History und manueller Chase-Timer
 - Zweites unabhängiges, klick-durchlässiges Layer-Shell-Overlay für die Entity-Tracker-Match-History (`GET /api/v1/matches`), mit Survivor-/Killer-`RoleMark`, abgeschnittener Loss-Ecke, Tagestrennlinie, drei Farbstilen (`website`, `mono`, `cvd`) und optionaler `Recent form · W–L`-Kopfzeile
 - Personal API-Token (`et_…`) wird über `libsecret` ausschließlich im System-Keyring (`org.freedesktop.secrets`) gespeichert, nie in `config.toml` (Fallback: `ENTITY_TRACKER_TOKEN`)

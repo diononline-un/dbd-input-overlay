@@ -15,7 +15,8 @@ from .chase import ChaseSnapshot, format_duration  # noqa: E402
 from .colors import RGBA, mix_rgba, parse_hex_color  # noqa: E402
 from .config import Config  # noqa: E402
 from .history import HistoryCell, HistorySnapshot  # noqa: E402
-from .layout import ChaseLayout, HistoryLayout, Layout, Rect, SHADOW  # noqa: E402
+from .layout import ChaseLayout, HistoryLayout, Layout, RecordLayout, Rect, SHADOW  # noqa: E402
+from .recorder import RecordSnapshot, format_clock  # noqa: E402
 from .state import OverlayState  # noqa: E402
 
 KEY_TEXT_SIZE = 9.6
@@ -637,6 +638,161 @@ class ChaseRenderer:
                 bold=index == 0 or is_best,
                 tabular=True,
             )
+
+    def _draw_text(
+        self,
+        cr: cairo.Context,
+        text: str,
+        center_x: float,
+        center_y: float,
+        size: float,
+        color: RGBA,
+        *,
+        bold: bool,
+        tabular: bool = False,
+    ) -> None:
+        layout = PangoCairo.create_layout(cr)
+        description = Pango.FontDescription()
+        description.set_family(self.config.font)
+        description.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
+        description.set_absolute_size(size * Pango.SCALE)
+        layout.set_font_description(description)
+        if tabular:
+            attrs = Pango.AttrList()
+            attrs.insert(Pango.attr_font_features_new("tnum=1"))
+            layout.set_attributes(attrs)
+        layout.set_text(text, -1)
+        width, height = layout.get_pixel_size()
+        cr.move_to(center_x - width / 2, center_y - height / 2)
+        cr.set_source_rgba(*color)
+        PangoCairo.show_layout(cr, layout)
+
+
+class RecordRenderer:
+    def __init__(self, snapshot: RecordSnapshot, config: Config, layout: RecordLayout, scale: float) -> None:
+        self.snapshot = snapshot
+        self.config = config
+        self.layout = layout
+        self.scale = scale
+
+    def draw(self, area, cr: cairo.Context, width: int, height: int) -> None:
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+
+        cr.save()
+        cr.scale(self.scale, self.scale)
+        cr.translate(SHADOW, SHADOW)
+        _draw_glass_panel(cr, self.layout.card_width, self.layout.card_height, self.config.panel_alpha)
+
+        self._draw_pill(cr)
+        if self.layout.badge_rect is not None:
+            self._draw_badge(cr, self.layout.badge_rect)
+
+        cr.restore()
+
+    def _draw_pill(self, cr: cairo.Context) -> None:
+        rect = self.layout.pill_rect
+        snap = self.snapshot
+        key = self.config.record_toggle_key
+
+        if snap.running and snap.over_warn:
+            fill: RGBA = (0.93, 0.56, 0.12, 0.96)
+            border: RGBA = (1.0, 0.90, 0.58, 0.88)
+            fg: RGBA = (0.05, 0.05, 0.07, 0.97)
+            label = f"REC {format_clock(snap.elapsed)}"
+            solid_dot = True
+        elif snap.running:
+            fill = (0.84, 0.22, 0.26, 0.94)
+            border = (1.0, 1.0, 1.0, 0.65)
+            fg = (1.0, 1.0, 1.0, 0.99)
+            label = f"REC {format_clock(snap.elapsed)}"
+            solid_dot = True
+        elif snap.idle_pulsing:
+            t = max(0.0, min(1.0, snap.pulse))
+            if t > 0.12:
+                _rounded_rect(cr, rect.x - 1.6, rect.y - 1.6, rect.w + 3.2, rect.h + 3.2, 7.2)
+                cr.set_source_rgba(1.0, 0.44, 0.24, 0.36 * t)
+                cr.set_line_width(1.8)
+                cr.stroke()
+            fill = mix_rgba((0.10, 0.05, 0.04, 0.76), (0.88, 0.32, 0.20, 0.95), t)
+            border = mix_rgba((1.0, 0.55, 0.35, 0.36), (1.0, 0.86, 0.62, 0.96), t)
+            fg = (1.0, 1.0, 1.0, 0.82 + 0.17 * t)
+            label = f"NO REC · {key}"
+            solid_dot = False
+        else:
+            fill = (0.02, 0.026, 0.038, 0.68)
+            border = (1.0, 1.0, 1.0, 0.24)
+            fg = (1.0, 1.0, 1.0, 0.72)
+            label = f"IDLE · {key}"
+            solid_dot = False
+
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.5)
+        cr.set_source_rgba(*fill)
+        cr.fill_preserve()
+        cr.set_source_rgba(*border)
+        cr.set_line_width(0.9)
+        cr.stroke()
+
+        dot_x = rect.x + 8.5
+        dot_y = rect.y + rect.h / 2
+        cr.new_path()
+        cr.arc(dot_x, dot_y, 2.5, 0, 2 * math.pi)
+        if solid_dot:
+            cr.set_source_rgba(*fg)
+            cr.fill()
+        else:
+            cr.set_source_rgba(*fg)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+        self._draw_text(
+            cr,
+            label,
+            rect.x + 7.0 + (rect.w - 7.0) / 2,
+            rect.y + rect.h / 2 + 0.2,
+            9.2 if snap.running else 8.3,
+            fg,
+            bold=True,
+            tabular=True,
+        )
+
+    def _draw_badge(self, cr: cairo.Context, rect: Rect) -> None:
+        snap = self.snapshot
+        if snap.status:
+            fill: RGBA = (0.55, 0.14, 0.16, 0.86)
+            border: RGBA = (1.0, 0.60, 0.60, 0.55)
+            fg: RGBA = (1.0, 0.92, 0.92, 0.96)
+            text = "GSR ERR"
+        elif snap.audio_hint:
+            fill = (0.06, 0.24, 0.30, 0.84)
+            border = (0.45, 0.88, 1.0, 0.52)
+            fg = (0.85, 0.97, 1.0, 0.96)
+            text = snap.audio_hint
+        else:
+            fill = (0.02, 0.026, 0.038, 0.64)
+            border = (0.45, 0.72, 1.0, 0.44)
+            fg = (0.86, 0.93, 1.0, 0.94)
+            text = f"↑ {snap.queued_uploads} UP"
+
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.0)
+        cr.set_source_rgba(*fill)
+        cr.fill_preserve()
+        cr.set_source_rgba(*border)
+        cr.set_line_width(0.8)
+        cr.stroke()
+
+        self._draw_text(
+            cr,
+            text,
+            rect.x + rect.w / 2,
+            rect.y + rect.h / 2 + 0.2,
+            7.4,
+            fg,
+            bold=True,
+            tabular=True,
+        )
 
     def _draw_text(
         self,

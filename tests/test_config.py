@@ -87,6 +87,15 @@ class ConfigTests(unittest.TestCase):
                 chase_toggle_key="F5",
                 chase_cancel_key="F6",
                 chase_reset_key="F7",
+                show_recording=True,
+                record_anchor="top-center",
+                record_scale=1.3,
+                record_margin=18,
+                record_toggle_key="F8",
+                record_warn_minutes=12,
+                record_idle_remind_sec=180,
+                record_mic="default_input",
+                record_audio_experiment=True,
             )
 
             save_config(path, cfg)
@@ -100,7 +109,9 @@ class ConfigTests(unittest.TestCase):
             path.write_text(
                 'history_anchor = "nowhere"\nhistory_palette = "neon"\n'
                 "history_limit = 999\nhistory_scale = 0.1\n"
-                'chase_anchor = "diagonal"\nchase_toggle_key = "F99"\nchase_limit = 99\n',
+                'chase_anchor = "diagonal"\nchase_toggle_key = "F99"\nchase_limit = 99\n'
+                'record_anchor = "diagonal"\nrecord_toggle_key = "F0"\n'
+                "record_warn_minutes = 999\nrecord_idle_remind_sec = 2\n",
                 encoding="utf-8",
             )
 
@@ -113,6 +124,10 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.chase_anchor, "top-right")
             self.assertEqual(cfg.chase_toggle_key, "F1")
             self.assertEqual(cfg.chase_limit, 15)
+            self.assertEqual(cfg.record_anchor, "top-right")
+            self.assertEqual(cfg.record_toggle_key, "F4")
+            self.assertEqual(cfg.record_warn_minutes, 60)
+            self.assertEqual(cfg.record_idle_remind_sec, 15)
 
 
 if __name__ == "__main__":

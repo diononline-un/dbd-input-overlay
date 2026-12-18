@@ -1,7 +1,12 @@
 import unittest
 
 from dbd_overlay.history import HistoryCell
-from dbd_overlay.layout import build_chase_layout, build_history_layout, build_layout
+from dbd_overlay.layout import (
+    build_chase_layout,
+    build_history_layout,
+    build_layout,
+    build_record_layout,
+)
 
 
 class LayoutTests(unittest.TestCase):
@@ -100,6 +105,17 @@ class LayoutTests(unittest.TestCase):
         for rect in full.chips:
             self.assertLessEqual(rect.x + rect.w, full.card_width)
             self.assertLessEqual(rect.y + rect.h, full.card_height)
+
+    def test_record_layout_scales_and_fits_optional_badge(self):
+        plain = build_record_layout(scale=1.0, show_badge=False)
+        with_badge = build_record_layout(scale=1.25, show_badge=True)
+
+        self.assertIsNone(plain.badge_rect)
+        self.assertIsNotNone(with_badge.badge_rect)
+        self.assertGreater(with_badge.card_width, plain.card_width * 1.25)
+        self.assertLessEqual(plain.pill_rect.x + plain.pill_rect.w, plain.card_width)
+        assert with_badge.badge_rect is not None
+        self.assertLessEqual(with_badge.badge_rect.x + with_badge.badge_rect.w, with_badge.card_width)
 
 
 if __name__ == "__main__":

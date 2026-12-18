@@ -17,6 +17,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Einstellungs-GUI für Monitor, Position, Größe, Farbe und Transparenz
 - Optionales zweites Layer-Shell-Overlay für die Entity-Tracker-Match-History („Recent form“-Zellen in Website-Farben, farblos/monochrom oder CVD-Palette; API-Token im System-Keyring via `libsecret`)
 - Optionales drittes Layer-Shell-Overlay für einen manuellen Chase-Timer samt Chase-History (`F1` Start/Stop, `F2` Abbrechen, `F3` History-Reset — frei auf `F1`–`F12` belegbar)
+- Optionales viertes Layer-Shell-Overlay für Match-Recording via GPU Screen Recorder (`F4` Start/Stop, Farbwechsel auf Amber ab 10 Min., Pulsier-Erinnerung nach 2 Min. ohne Aufnahme, Dual-Track-Audio inkl. Discord + Mikrofon & reinem DBD-Sound, automatischer `rclone move`-Upload nach Google Drive inkl. MD5-Validierung)
 - Neun Ankerpositionen plus Randabstand
 - Klick-durchlässig bis auf das kleine X zum Beenden
 - Kein Fokusklau, kein Tray
@@ -79,6 +80,7 @@ Im Einstellungsfenster beendet der Knopf „Beenden“ die App komplett.
 - Anzeige: Zahlenreihe und Mauscluster ein- oder ausblenden, dazu M4 und M5 einzeln
 - Match-History (Entity Tracker): eigenes klick-durchlässiges Overlay-Fenster mit eigenem Anker/Größe, Farbstil (`website`, `mono`, `cvd`), Anzahl (`5–45`) und optionaler `Recent form · W–L`-Kopfzeile. Der Personal Token (`et_…`, Scope `read:matches`) landet ausschließlich im System-Keyring (`org.freedesktop.secrets`), nie in `config.toml` (Fallback: Env-Var `ENTITY_TRACKER_TOKEN`).
 - Chase-Timer: drittes unabhängiges, klick-durchlässiges Overlay-Fenster mit Live-Stoppuhr (`0:00.0`), letzten `1–15` Chases als Chips, optionaler Statistikzeile (`# · Ø · Best`) und frei wählbaren globalen F-Tasten-Hotkeys (`F1`–`F12`, Standard `F1` Start/Stop, `F2` Abbrechen, `F3` Reset).
+- Match-Recording (GSR → Google Drive): viertes Overlay-Fenster (`IDLE · F4` / `REC 04:12`), das ab `record_warn_minutes` (Standard `10` Min.) auf Amber wechselt und nach `record_idle_remind_sec` (Standard `120` Sek. ohne Aufnahme) pulsiert (`NO REC · F4`). Nimmt in `hevc_10bit` (`-bm qp -q ultra`, 1080p60) mit zwei Audiospuren auf (Spur 1: DBD + Discord `WEBRTC VoiceEngine` + Mikrofon; Spur 2: isolierter DBD-Spielsound), verschiebt fertige MP4s per Hook nach `~/Videos/DBD/queue/` und lädt sie via `systemd --user` + `rclone move` (inkl. MD5-Check & `--bwlimit`) nach Google Drive (`./scripts/setup-gdrive-wizard.sh`). Optionaler Schalter für das passive PipeWire-Audio-Trigger-Experiment (`record_audio_experiment`).
 
 Änderungen werden live übernommen und automatisch in `~/.config/dbd-input-overlay/config.toml` gespeichert. Das Einstellungsfenster liegt als Layer-Shell-Fläche über dem Spiel und erscheint deshalb auch in Aufnahmen, solange es offen ist.
 

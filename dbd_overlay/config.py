@@ -8,6 +8,7 @@ from pathlib import Path
 from .chase import F_KEYS
 from .history import DEFAULT_API_URL, PALETTES
 from .position import ANCHORS
+from .recorder import DEFAULT_IDLE_REMIND_SECONDS, DEFAULT_MIC_SOURCE, DEFAULT_WARN_MINUTES
 
 
 @dataclass
@@ -42,6 +43,15 @@ class Config:
     chase_toggle_key: str = "F1"
     chase_cancel_key: str = "F2"
     chase_reset_key: str = "F3"
+    show_recording: bool = False
+    record_anchor: str = "top-right"
+    record_scale: float = 1.0
+    record_margin: int = 16
+    record_toggle_key: str = "F4"
+    record_warn_minutes: int = DEFAULT_WARN_MINUTES
+    record_idle_remind_sec: int = DEFAULT_IDLE_REMIND_SECONDS
+    record_mic: str = DEFAULT_MIC_SOURCE
+    record_audio_experiment: bool = False
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -127,6 +137,28 @@ def load_config(path: Path) -> Config:
     if "chase_reset_key" in data:
         key = str(data["chase_reset_key"]).upper()
         cfg.chase_reset_key = key if key in F_KEYS else "F3"
+    if "show_recording" in data:
+        cfg.show_recording = bool(data["show_recording"])
+    if "record_anchor" in data:
+        record_anchor = str(data["record_anchor"])
+        cfg.record_anchor = record_anchor if record_anchor in ANCHORS else "top-right"
+    if "record_scale" in data:
+        cfg.record_scale = _clamp(float(data["record_scale"]), 0.6, 2.0)
+    if "record_margin" in data:
+        cfg.record_margin = max(0, int(data["record_margin"]))
+    if "record_toggle_key" in data:
+        key = str(data["record_toggle_key"]).upper()
+        cfg.record_toggle_key = key if key in F_KEYS else "F4"
+    if "record_warn_minutes" in data:
+        cfg.record_warn_minutes = int(_clamp(int(data["record_warn_minutes"]), 1, 60))
+    if "record_idle_remind_sec" in data:
+        cfg.record_idle_remind_sec = int(_clamp(int(data["record_idle_remind_sec"]), 15, 900))
+    if "record_mic" in data:
+        mic = str(data["record_mic"]).strip()
+        if mic:
+            cfg.record_mic = mic
+    if "record_audio_experiment" in data:
+        cfg.record_audio_experiment = bool(data["record_audio_experiment"])
     return cfg
 
 
@@ -163,6 +195,15 @@ def save_config(path: Path, cfg: Config) -> None:
         f"chase_toggle_key = {json.dumps(cfg.chase_toggle_key)}",
         f"chase_cancel_key = {json.dumps(cfg.chase_cancel_key)}",
         f"chase_reset_key = {json.dumps(cfg.chase_reset_key)}",
+        f"show_recording = {str(cfg.show_recording).lower()}",
+        f"record_anchor = {json.dumps(cfg.record_anchor)}",
+        f"record_scale = {cfg.record_scale:g}",
+        f"record_margin = {cfg.record_margin}",
+        f"record_toggle_key = {json.dumps(cfg.record_toggle_key)}",
+        f"record_warn_minutes = {cfg.record_warn_minutes}",
+        f"record_idle_remind_sec = {cfg.record_idle_remind_sec}",
+        f"record_mic = {json.dumps(cfg.record_mic)}",
+        f"record_audio_experiment = {str(cfg.record_audio_experiment).lower()}",
     ]
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
