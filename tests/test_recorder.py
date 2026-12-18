@@ -84,16 +84,16 @@ class RecorderTests(unittest.TestCase):
 
         # 2. Campfire + matchmaking lobby audio (-38 dBFS), plus 2.0s pre-lobby join gap.
         for _ in range(10):
-            self.assertIsNone(eng.step(-38.0, 0.5, recording=recording))
-        for _ in range(4):  # 2.0s pre-lobby silence: too short to start
-            self.assertIsNone(eng.step(-96.0, 0.5, recording=recording))
+            self.assertIsNone(eng.step(-38.0, 0.5, recording=recording, start_mode="loadscreen"))
+        for _ in range(4):  # 2.0s pre-lobby silence: ignored in loadscreen mode
+            self.assertIsNone(eng.step(-96.0, 0.5, recording=recording, start_mode="loadscreen"))
         for _ in range(20):
-            self.assertIsNone(eng.step(-36.0, 0.5, recording=recording))
+            self.assertIsNone(eng.step(-36.0, 0.5, recording=recording, start_mode="loadscreen"))
 
-        # 3. Match loading screen (20s of -96 dBFS): triggers "start" at 6.0s.
+        # 3. Match loading screen (20s of -96 dBFS): triggers "start" at 6.0s in loadscreen mode.
         actions = []
         for _ in range(40):
-            act = eng.step(-96.0, 0.5, recording=recording)
+            act = eng.step(-96.0, 0.5, recording=recording, start_mode="loadscreen")
             if act == "start":
                 recording = True
                 actions.append(act)
@@ -138,6 +138,32 @@ class RecorderTests(unittest.TestCase):
             self.assertIsNone(eng.step(-27.0, 0.5, recording=recording))
         for _ in range(5):  # 2.5s unload silence auto-stops
             act = eng.step(-96.0, 0.5, recording=recording)
+            if act == "stop":
+                recording = False
+        self.assertFalse(recording)
+
+        # 8. In prelobby mode, the 2.0s pre-lobby join silence starts recording immediately,
+        #    survives the 20s match loadscreen, and stops only after post-match unload!
+        for _ in range(12):  # 3.0s menu audio at 0.25s step
+            self.assertIsNone(eng.step(-38.0, 0.25, recording=recording, start_mode="prelobby"))
+        pre_starts = []
+        for _ in range(8):  # 2.0s pre-lobby join silence at 0.25s step
+            act = eng.step(-96.0, 0.25, recording=recording, start_mode="prelobby")
+            if act == "start":
+                recording = True
+                pre_starts.append(act)
+        self.assertEqual(pre_starts, ["start"])
+        self.assertFalse(eng.passed_loadscreen)
+        for _ in range(40):  # 10s pre-lobby chat & offerings
+            self.assertIsNone(eng.step(-37.0, 0.25, recording=recording, start_mode="prelobby"))
+        for _ in range(80):  # 20s match loadscreen sets passed_loadscreen, does NOT stop!
+            self.assertIsNone(eng.step(-96.0, 0.25, recording=recording, start_mode="prelobby"))
+        self.assertTrue(eng.passed_loadscreen)
+        for _ in range(100):  # 25s trial audio arms stop
+            self.assertIsNone(eng.step(-26.0, 0.25, recording=recording, start_mode="prelobby"))
+        self.assertTrue(eng.stop_armed)
+        for _ in range(11):  # 2.75s unload silence auto-stops
+            act = eng.step(-96.0, 0.25, recording=recording, start_mode="prelobby")
             if act == "stop":
                 recording = False
         self.assertFalse(recording)

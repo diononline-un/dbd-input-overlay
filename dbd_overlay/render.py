@@ -72,26 +72,18 @@ def _draw_glass_panel(cr: cairo.Context, w: float, h: float, alpha: float) -> No
     if alpha <= 0.001:
         return
 
-    cr.set_source_rgba(0, 0, 0, 0.16)
-    _rounded_rect(cr, 0, 2.0, w, h, 12)
-    cr.fill()
-    cr.set_source_rgba(0, 0, 0, 0.09)
-    _rounded_rect(cr, 0, 4.5, w, h, 12)
+    # Entity Tracker DESIGN.md v1.4: Surface 1 --panel (#111114), radius 10 (--radius),
+    # hairline border rgb(247 247 249 / 0.12), elevation via luminance rather than heavy blur.
+    cr.set_source_rgba(0, 0, 0, 0.22)
+    _rounded_rect(cr, 0, 1.5, w, h, 10)
     cr.fill()
 
-    _rounded_rect(cr, 0, 0, w, h, 12)
-    cr.set_source_rgba(0.025, 0.032, 0.045, alpha)
+    _rounded_rect(cr, 0, 0, w, h, 10)
+    cr.set_source_rgba(0.067, 0.067, 0.078, alpha)
     cr.fill_preserve()
 
-    gradient = cairo.LinearGradient(0, 0, 0, h)
-    gradient.add_color_stop_rgba(0, 1, 1, 1, 0.045)
-    gradient.add_color_stop_rgba(0.45, 1, 1, 1, 0.012)
-    gradient.add_color_stop_rgba(1, 0, 0, 0, 0)
-    cr.set_source(gradient)
-    cr.fill_preserve()
-
-    cr.set_source_rgba(1, 1, 1, 0.11)
-    cr.set_line_width(0.8)
+    cr.set_source_rgba(0.969, 0.969, 0.976, 0.12)
+    cr.set_line_width(1.0)
     cr.stroke()
 
 
@@ -158,11 +150,11 @@ class OverlayRenderer:
         is_number = label.isdigit()
         base_text_alpha = 0.62 if is_number else 0.88
 
-        fill = mix_rgba((0.02, 0.026, 0.038, 0.62), (*self.accent, 0.92), anim)
-        border = mix_rgba((1, 1, 1, 0.22), (1, 1, 1, 0.60), anim)
-        text = mix_rgba((1, 1, 1, base_text_alpha), (1, 1, 1, 0.99), anim)
+        fill = mix_rgba((0.094, 0.094, 0.110, 0.78), (*self.accent, 0.94), anim)
+        border = mix_rgba((0.400, 0.400, 0.439, 0.55), (0.969, 0.969, 0.976, 0.85), anim)
+        text = mix_rgba((0.871, 0.871, 0.890, base_text_alpha), (0.043, 0.043, 0.051, 0.98) if (0.2126 * self.accent[0] + 0.7152 * self.accent[1] + 0.0722 * self.accent[2]) > 0.42 else (0.969, 0.969, 0.976, 0.99), anim)
 
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.2)
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 6.0)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
@@ -697,72 +689,81 @@ class RecordRenderer:
         snap = self.snapshot
         key = self.config.record_toggle_key
 
+        # Entity Tracker DESIGN.md v1.4 tokens:
+        # --blood (#ff334b), --corrected (#f0b243), --good (#4fd08a),
+        # --on-signal (#0b0b0d), --panel-2 (#18181c), --border-strong (#666670)
         if snap.running and snap.over_warn:
-            fill: RGBA = (0.93, 0.56, 0.12, 0.96)
-            border: RGBA = (1.0, 0.90, 0.58, 0.88)
-            fg: RGBA = (0.05, 0.05, 0.07, 0.97)
+            fill: RGBA = (0.941, 0.698, 0.263, 0.96)
+            border: RGBA = (0.969, 0.969, 0.976, 0.45)
+            fg: RGBA = (0.043, 0.043, 0.051, 0.98)
+            dot_color: RGBA = fg
             label = f"REC {format_clock(snap.elapsed)}"
             solid_dot = True
         elif snap.running:
-            fill = (0.84, 0.22, 0.26, 0.94)
-            border = (1.0, 1.0, 1.0, 0.65)
-            fg = (1.0, 1.0, 1.0, 0.99)
+            fill = (1.000, 0.200, 0.294, 0.95)
+            border = (1.000, 0.420, 0.463, 0.85)
+            fg = (0.043, 0.043, 0.051, 0.98)
+            dot_color = fg
             label = f"REC {format_clock(snap.elapsed)}"
             solid_dot = True
         elif snap.idle_pulsing:
             t = max(0.0, min(1.0, snap.pulse))
-            if t > 0.12:
-                _rounded_rect(cr, rect.x - 1.6, rect.y - 1.6, rect.w + 3.2, rect.h + 3.2, 7.2)
-                cr.set_source_rgba(1.0, 0.44, 0.24, 0.36 * t)
-                cr.set_line_width(1.8)
+            if t > 0.10:
+                _rounded_rect(cr, rect.x - 1.5, rect.y - 1.5, rect.w + 3.0, rect.h + 3.0, 9.0)
+                cr.set_source_rgba(1.000, 0.200, 0.294, 0.30 * t)
+                cr.set_line_width(1.6)
                 cr.stroke()
-            fill = mix_rgba((0.10, 0.05, 0.04, 0.76), (0.88, 0.32, 0.20, 0.95), t)
-            border = mix_rgba((1.0, 0.55, 0.35, 0.36), (1.0, 0.86, 0.62, 0.96), t)
-            fg = (1.0, 1.0, 1.0, 0.82 + 0.17 * t)
+            fill = mix_rgba((0.094, 0.094, 0.110, 0.86), (0.34, 0.06, 0.10, 0.95), t)
+            border = mix_rgba((0.400, 0.400, 0.439, 0.65), (1.000, 0.200, 0.294, 0.96), t)
+            fg = (0.969, 0.969, 0.976, 0.86 + 0.13 * t)
+            dot_color = (1.000, 0.200, 0.294, 0.70 + 0.30 * t)
             label = f"NO REC · {key}"
             solid_dot = False
         elif snap.auto_mode and snap.auto_armed:
-            fill = (0.03, 0.14, 0.11, 0.78)
-            border = (0.31, 0.84, 0.58, 0.64)
-            fg = (0.86, 0.99, 0.92, 0.95)
+            # Matches Entity Tracker .live-pill (--panel-2 + --good #4fd08a dot)
+            fill = (0.094, 0.094, 0.110, 0.88)
+            border = (0.400, 0.400, 0.439, 0.68)
+            fg = (0.969, 0.969, 0.976, 0.95)
+            dot_color = (0.310, 0.816, 0.541, 0.98)
             label = f"AUTO · {key}"
             solid_dot = True
         elif snap.auto_mode:
-            fill = (0.02, 0.026, 0.038, 0.68)
-            border = (1.0, 1.0, 1.0, 0.24)
-            fg = (1.0, 1.0, 1.0, 0.72)
+            fill = (0.094, 0.094, 0.110, 0.82)
+            border = (0.149, 0.149, 0.173, 0.90)
+            fg = (0.616, 0.616, 0.663, 0.88)
+            dot_color = fg
             label = f"AUTO · {key}"
             solid_dot = False
         else:
-            fill = (0.02, 0.026, 0.038, 0.68)
-            border = (1.0, 1.0, 1.0, 0.24)
-            fg = (1.0, 1.0, 1.0, 0.72)
+            fill = (0.094, 0.094, 0.110, 0.82)
+            border = (0.149, 0.149, 0.173, 0.90)
+            fg = (0.616, 0.616, 0.663, 0.88)
+            dot_color = fg
             label = f"IDLE · {key}"
             solid_dot = False
 
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.5)
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 8.0)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
-        cr.set_line_width(0.9)
+        cr.set_line_width(1.0)
         cr.stroke()
 
-        dot_x = rect.x + 8.5
+        dot_x = rect.x + 9.0
         dot_y = rect.y + rect.h / 2
         cr.new_path()
-        cr.arc(dot_x, dot_y, 2.5, 0, 2 * math.pi)
+        cr.arc(dot_x, dot_y, 2.6, 0, 2 * math.pi)
+        cr.set_source_rgba(*dot_color)
         if solid_dot:
-            cr.set_source_rgba(*fg)
             cr.fill()
         else:
-            cr.set_source_rgba(*fg)
-            cr.set_line_width(1.0)
+            cr.set_line_width(1.1)
             cr.stroke()
 
         self._draw_text(
             cr,
             label,
-            rect.x + 7.0 + (rect.w - 7.0) / 2,
+            rect.x + 8.0 + (rect.w - 8.0) / 2,
             rect.y + rect.h / 2 + 0.2,
             9.2 if snap.running else 8.3,
             fg,
@@ -772,33 +773,55 @@ class RecordRenderer:
 
     def _draw_badge(self, cr: cairo.Context, rect: Rect) -> None:
         snap = self.snapshot
+        # Entity Tracker §6 Fact-Chip (.fact): --panel-2 (#18181c), --border-strong (#666670), radius 8
         if snap.status:
-            fill: RGBA = (0.55, 0.14, 0.16, 0.86)
-            border: RGBA = (1.0, 0.60, 0.60, 0.55)
-            fg: RGBA = (1.0, 0.92, 0.92, 0.96)
+            fill: RGBA = (0.22, 0.06, 0.08, 0.90)
+            border: RGBA = (1.000, 0.420, 0.463, 0.72)
+            fg: RGBA = (1.000, 0.420, 0.463, 0.98)
             text = "GSR ERR"
+            draw_arrow = False
         elif snap.audio_hint:
-            fill = (0.06, 0.24, 0.30, 0.84)
-            border = (0.45, 0.88, 1.0, 0.52)
-            fg = (0.85, 0.97, 1.0, 0.96)
+            fill = (0.094, 0.094, 0.110, 0.88)
+            border = (0.310, 0.816, 0.541, 0.62)
+            fg = (0.969, 0.969, 0.976, 0.95)
             text = snap.audio_hint
+            draw_arrow = False
         else:
-            fill = (0.02, 0.026, 0.038, 0.64)
-            border = (0.45, 0.72, 1.0, 0.44)
-            fg = (0.86, 0.93, 1.0, 0.94)
-            text = f"↑ {snap.queued_uploads} UP"
+            fill = (0.094, 0.094, 0.110, 0.88)
+            border = (0.400, 0.400, 0.439, 0.68)
+            fg = (0.969, 0.969, 0.976, 0.95)
+            text = f"{snap.queued_uploads} UP"
+            draw_arrow = True
 
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.0)
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 8.0)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
-        cr.set_line_width(0.8)
+        cr.set_line_width(0.9)
         cr.stroke()
+
+        if draw_arrow:
+            # Drawn vector upload arrow (--survivor #7fb2ff) per DESIGN.md §8 (no emoji icons)
+            ax = rect.x + 9.5
+            ay = rect.y + rect.h / 2
+            cr.set_source_rgba(0.498, 0.698, 1.000, 0.96)
+            cr.set_line_width(1.4)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+            cr.move_to(ax, ay + 3.4)
+            cr.line_to(ax, ay - 3.2)
+            cr.move_to(ax - 2.6, ay - 0.6)
+            cr.line_to(ax, ay - 3.4)
+            cr.line_to(ax + 2.6, ay - 0.6)
+            cr.stroke()
+            text_cx = rect.x + 6.5 + (rect.w - 6.5) / 2
+        else:
+            text_cx = rect.x + rect.w / 2
 
         self._draw_text(
             cr,
             text,
-            rect.x + rect.w / 2,
+            text_cx,
             rect.y + rect.h / 2 + 0.2,
             7.4,
             fg,

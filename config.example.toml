@@ -1,6 +1,9 @@
 # Monitor connector, see `kscreen-doctor -o`
 output = "DP-1"
 
+# Global scale multiplier across all active overlays
+master_scale = 1.0
+
 # top-left, top-center, top-right, center-left, center,
 # center-right, bottom-left, bottom-center, bottom-right
 anchor = "top-right"
@@ -14,7 +17,7 @@ margin = 16
 # 0.0 = only keycaps, 1.0 = solid card
 panel_alpha = 0.28
 
-accent = "#c2414b"
+accent = "#ff334b"
 font = "Sans"
 
 show_numbers = true
@@ -53,6 +56,7 @@ record_warn_minutes = 10
 record_idle_remind_sec = 120
 record_mic = "default_input"
 record_auto_audio = false
+record_auto_start = "prelobby" # prelobby, loadscreen
 
 # Optional device filters, matched against the evdev device name
 # keyboard_device = "Keychron"

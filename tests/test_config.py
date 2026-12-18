@@ -62,9 +62,12 @@ class ConfigTests(unittest.TestCase):
             path = Path(tmp) / "nested" / "config.toml"
             cfg = Config(
                 output="DP-2",
+                master_scale=1.15,
                 anchor="bottom-center",
                 scale=1.15,
                 margin=24,
+                pos_x=0.25,
+                pos_y=0.75,
                 panel_alpha=0.42,
                 accent="#33aa88",
                 font="Noto Sans",
@@ -96,6 +99,7 @@ class ConfigTests(unittest.TestCase):
                 record_idle_remind_sec=180,
                 record_mic="default_input",
                 record_auto_audio=True,
+                record_auto_start="loadscreen",
             )
 
             save_config(path, cfg)

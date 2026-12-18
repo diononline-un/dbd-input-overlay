@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-18 — Settings-GUI-Overhaul (Freies Drag-&-Drop-Canvas, Master-Scale, Scroll-Fix) & Pre-Lobby-Auto-Start
+- Einstellungs-GUI komplett aufgeräumt in 4 Tabs (`Layout & Größe`, `Recording`, `Input & Chase`, `Match-History`)
+- Interaktive 16:9-Bildschirmvorschau: alle vier Overlays frei per Drag-&-Drop in Echtzeit (60 FPS `set_margin`) verschiebbar oder per Klick/Magnet auf 9 Snap-Punkte (`Shift` für freies Ziehen ohne Magnet)
+- Gemeinsamer `Gesamtgröße (Alle)`-Regler (`master_scale`) plus Einzelgrößen-Feintuning & `Alle angleichen`-Button
+- GTK4-Slider-Scroll-Fix (`PropagationPhase.CAPTURE`): Mausrad-Scrollen über aktiven/fokussierten Slidern verstellt keine Größen/Werte mehr
+- Auto-Record Startzeitpunkt wählbar (`record_auto_start`): `"prelobby"` (startet schon beim Beitritt in die Pre-Game-Lobby nach `1.25 s` Übergangsstille inkl. Chat & Offerings) oder `"loadscreen"` (`6.0 s` Match-Ladebildschirm)
+
 ## 2026-12-18 — Kalibrierter Auto-Record-Modus (Ladebildschirm → Endgame-Verlassen)
 - `AutoRecordEngine` + Multi-Stream-PipeWire-Monitor (`AudioAutoMonitor` mit `--latency-msec=40` über alle DBD-Sink-Inputs und `niri`-Fokus-Schutz gegen Alt-Tab-Mutes): startet `gpu-screen-recorder` automatisch nach `6.0 s` digitaler Ladebildschirm-Stille (`< -62 dBFS`, ~15–28 s vor Spawn) und stoppt nach `≥ 2.5 s` Map-Entlade-Stille beim Verlassen der Endgame-Lobby (inkl. vollem Spectate & Post-Game-Chat; `F4` übersteuert jederzeit manuell)
 - Grünes `● AUTO · F4`-Status-Pill im Overlay, sobald die DBD-Audiospuren verbunden und scharfgeschaltet sind

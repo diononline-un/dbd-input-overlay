@@ -25,13 +25,15 @@ PULSE_PERIOD_SECONDS = 2.2
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm"}
 
 # Calibrated from real dual-track DBD captures:
-# - Pre-lobby join silence is 1.75s-2.00s
+# - Pre-lobby join silence is 1.75s-2.00s (< -65 dBFS digital zero)
 # - Match loading screen silence is 20s-35s (< -65 dBFS digital zero)
 # - Active lobby, gameplay, spectate & endgame scoreboard stay >= -45 dBFS continuously
 # - Post-scoreboard leave-to-menu unload silence is 3.25s (< -65 dBFS digital zero)
+AUTO_START_MODES = ("prelobby", "loadscreen")
 SILENCE_DB = -62.0
 ACTIVE_DB = -55.0
 MIN_MENU_AUDIO_SEC = 2.5
+PRELOBBY_START_SEC = 1.25
 LOADSCREEN_START_SEC = 6.0
 TRIAL_ARM_STOP_SEC = 20.0
 MANUAL_MIDMATCH_ARM_SEC = 60.0
@@ -281,6 +283,7 @@ class AutoRecordEngine:
         recording: bool,
         dbd_running: bool = True,
         ignore_silence: bool = False,
+        start_mode: str = "prelobby",
     ) -> str | None:
         if not dbd_running:
             self.silence_sec = 0.0
@@ -317,15 +320,17 @@ class AutoRecordEngine:
                 self._reset_after_stop()
                 return "stop"
 
-            if (
-                self.seen_game_audio_sec >= MIN_MENU_AUDIO_SEC
-                and not self.manual_stop_cooldown
-                and not self.passed_loadscreen
-                and self.silence_sec >= LOADSCREEN_START_SEC
-            ):
-                self.passed_loadscreen = True
-                self.trial_audio_sec = 0.0
-                if not recording:
+            if self.seen_game_audio_sec >= MIN_MENU_AUDIO_SEC and not self.manual_stop_cooldown:
+                if not self.passed_loadscreen and self.silence_sec >= LOADSCREEN_START_SEC:
+                    self.passed_loadscreen = True
+                    self.trial_audio_sec = 0.0
+                    if not recording:
+                        return "start"
+                elif (
+                    start_mode == "prelobby"
+                    and not recording
+                    and self.silence_sec >= PRELOBBY_START_SEC
+                ):
                     return "start"
 
         return None
@@ -508,10 +513,12 @@ class AudioAutoMonitor:
         is_recording: Callable[[], bool] | None = None,
         on_trigger: Callable[[str], None] | None = None,
         state_dir: Path | None = None,
+        start_mode: str = "prelobby",
     ) -> None:
         self.state_dir = state_dir or default_state_dir()
         self._is_recording = is_recording or (lambda: False)
         self._on_trigger = on_trigger
+        self._start_mode = start_mode if start_mode in AUTO_START_MODES else "prelobby"
         self.engine = AutoRecordEngine()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -536,6 +543,11 @@ class AudioAutoMonitor:
     def notify_manual_toggle(self, started: bool) -> None:
         with self._lock:
             self.engine.on_manual_toggle(started)
+
+    def set_start_mode(self, mode: str) -> None:
+        with self._lock:
+            if mode in AUTO_START_MODES:
+                self._start_mode = mode
 
     def is_connected(self) -> bool:
         with self._lock:
@@ -668,21 +680,25 @@ class AudioAutoMonitor:
                     rec_now = self._is_recording()
                     with self._lock:
                         action = self.engine.step(
-                            -96.0, 0.5, recording=rec_now, dbd_running=False
+                            -96.0,
+                            0.25,
+                            recording=rec_now,
+                            dbd_running=False,
+                            start_mode=self._start_mode,
                         )
                     if action == "stop" and self._on_trigger is not None:
                         self._set_hint("AUTO STOP", 8.0)
                         self._log_event("auto_stop_game_exit", -96.0, 0.0)
                         self._on_trigger("stop")
-                    self._stop.wait(0.5)
+                    self._stop.wait(0.25)
                     continue
 
-                window_end = time.monotonic() + 0.5
+                window_end = time.monotonic() + 0.25
                 while not self._stop.is_set():
                     rem = window_end - time.monotonic()
                     if rem <= 0:
                         break
-                    for key, _ in selector.select(timeout=min(0.1, rem)):
+                    for key, _ in selector.select(timeout=min(0.08, rem)):
                         idx = key.data
                         fd = key.fd
                         try:
@@ -701,7 +717,7 @@ class AudioAutoMonitor:
 
                 max_db = -96.0
                 for idx, buf in buffers.items():
-                    if len(buf) >= 800:
+                    if len(buf) >= 400:
                         max_db = max(max_db, rms_dbfs_s16le(bytes(buf)))
                     buf.clear()
 
@@ -721,22 +737,24 @@ class AudioAutoMonitor:
                 rec_now = self._is_recording()
                 with self._lock:
                     sil_before = self.engine.silence_sec
+                    mode_now = self._start_mode
                     action = self.engine.step(
                         max_db,
-                        0.5,
+                        0.25,
                         recording=rec_now,
                         dbd_running=True,
                         ignore_silence=ignore_silence,
+                        start_mode=mode_now,
                     )
                     sil_after = self.engine.silence_sec
 
                 if action == "start" and self._on_trigger is not None:
                     self._set_hint("AUTO REC", 8.0)
-                    self._log_event("auto_start_loadscreen", max_db, sil_after)
+                    self._log_event(f"auto_start_{mode_now}", max_db, sil_after)
                     self._on_trigger("start")
                 elif action == "stop" and self._on_trigger is not None:
                     self._set_hint("AUTO SAVE", 8.0)
-                    self._log_event("auto_stop_leave_lobby", max_db, sil_before + 0.5)
+                    self._log_event("auto_stop_leave_lobby", max_db, sil_before + 0.25)
                     self._on_trigger("stop")
         finally:
             for idx in list(streams):

@@ -54,7 +54,7 @@ from .layout import (  # noqa: E402
     build_layout,
     build_record_layout,
 )
-from .position import ANCHORS, anchor_origin  # noqa: E402
+from .position import ANCHORS, resolve_origin  # noqa: E402
 from .recorder import (  # noqa: E402
     AudioAutoMonitor,
     GsrRecorder,
@@ -112,6 +112,7 @@ class DbdOverlayApp:
         self.audio_monitor = AudioAutoMonitor(
             is_recording=lambda: self.record_state.running,
             on_trigger=lambda action: GLib.idle_add(self._on_auto_record_trigger, action),
+            start_mode=config.record_auto_start,
         )
         self.reader: InputReader | None = None
         self.demo_source = DemoSource() if demo else None
@@ -214,11 +215,12 @@ class DbdOverlayApp:
             return False
 
         self._install_overlay_css(display)
+        eff_scale = self.config.effective_scale(self.config.scale)
         base_layout = build_layout(
             1.0, self.config.show_numbers, self.config.show_mouse, self.config.show_m4, self.config.show_m5
         )
         scaled_layout = build_layout(
-            self.config.scale,
+            eff_scale,
             self.config.show_numbers,
             self.config.show_mouse,
             self.config.show_m4,
@@ -253,13 +255,15 @@ class DbdOverlayApp:
         if monitor is not None:
             Gtk4LayerShell.set_monitor(window, monitor)
             geometry = monitor.get_geometry()
-            x, y = anchor_origin(
+            x, y = resolve_origin(
                 self.config.anchor,
                 geometry.width,
                 geometry.height,
                 window_width,
                 window_height,
                 self.config.margin,
+                self.config.pos_x,
+                self.config.pos_y,
             )
         else:
             if self.config.output:
@@ -274,7 +278,7 @@ class DbdOverlayApp:
 
         self.window = window
         self.area = area
-        self.renderer = OverlayRenderer(self.state, self.config, base_layout, self.config.scale)
+        self.renderer = OverlayRenderer(self.state, self.config, base_layout, eff_scale)
         self._layout = base_layout
 
         motion = Gtk.EventControllerMotion()
@@ -345,9 +349,10 @@ class DbdOverlayApp:
         else:
             snapshot = HistorySnapshot()
 
+        eff_scale = self.config.effective_scale(self.config.history_scale)
         base_layout = build_history_layout(snapshot.cells, 1.0, self.config.history_header)
         scaled_layout = build_history_layout(
-            snapshot.cells, self.config.history_scale, self.config.history_header
+            snapshot.cells, eff_scale, self.config.history_header
         )
         window_width = int(round(scaled_layout.window_width))
         window_height = int(round(scaled_layout.window_height))
@@ -378,13 +383,15 @@ class DbdOverlayApp:
         if monitor is not None:
             Gtk4LayerShell.set_monitor(window, monitor)
             geometry = monitor.get_geometry()
-            x, y = anchor_origin(
+            x, y = resolve_origin(
                 self.config.history_anchor,
                 geometry.width,
                 geometry.height,
                 window_width,
                 window_height,
                 self.config.history_margin,
+                self.config.history_pos_x,
+                self.config.history_pos_y,
             )
         else:
             x = y = self.config.history_margin
@@ -395,7 +402,7 @@ class DbdOverlayApp:
         self.history_window = window
         self.history_area = area
         self.history_renderer = HistoryRenderer(
-            snapshot, self.config, base_layout, self.config.history_scale
+            snapshot, self.config, base_layout, eff_scale
         )
         self._history_size = (window_width, window_height)
 
@@ -447,7 +454,9 @@ class DbdOverlayApp:
             return GLib.SOURCE_REMOVE
 
         scaled = build_history_layout(
-            snapshot.cells, self.config.history_scale, self.config.history_header
+            snapshot.cells,
+            self.config.effective_scale(self.config.history_scale),
+            self.config.history_header,
         )
         size = (int(round(scaled.window_width)), int(round(scaled.window_height)))
         if self.history_window is None or size != self._history_size or self.history_renderer is None:
@@ -470,11 +479,12 @@ class DbdOverlayApp:
             return False
 
         self._install_overlay_css(display)
+        eff_scale = self.config.effective_scale(self.config.chase_scale)
         snapshot = self.chase_state.snapshot()
         chip_count = min(snapshot.count, self.config.chase_limit)
         show_info = self.config.chase_stats or snapshot.count == 0
         base_layout = build_chase_layout(chip_count, 1.0, show_info)
-        scaled_layout = build_chase_layout(chip_count, self.config.chase_scale, show_info)
+        scaled_layout = build_chase_layout(chip_count, eff_scale, show_info)
         window_width = int(round(scaled_layout.window_width))
         window_height = int(round(scaled_layout.window_height))
 
@@ -504,13 +514,15 @@ class DbdOverlayApp:
         if monitor is not None:
             Gtk4LayerShell.set_monitor(window, monitor)
             geometry = monitor.get_geometry()
-            x, y = anchor_origin(
+            x, y = resolve_origin(
                 self.config.chase_anchor,
                 geometry.width,
                 geometry.height,
                 window_width,
                 window_height,
                 self.config.chase_margin,
+                self.config.chase_pos_x,
+                self.config.chase_pos_y,
             )
         else:
             x = y = self.config.chase_margin
@@ -521,7 +533,7 @@ class DbdOverlayApp:
         self.chase_window = window
         self.chase_area = area
         self.chase_renderer = ChaseRenderer(
-            snapshot, self.config, base_layout, self.config.chase_scale
+            snapshot, self.config, base_layout, eff_scale
         )
         self._chase_size = (window_width, window_height)
 
@@ -569,7 +581,9 @@ class DbdOverlayApp:
         snapshot = self.chase_state.snapshot()
         chip_count = min(snapshot.count, self.config.chase_limit)
         show_info = self.config.chase_stats or snapshot.count == 0
-        scaled = build_chase_layout(chip_count, self.config.chase_scale, show_info)
+        scaled = build_chase_layout(
+            chip_count, self.config.effective_scale(self.config.chase_scale), show_info
+        )
         size = (int(round(scaled.window_width)), int(round(scaled.window_height)))
         if self.chase_window is None or size != self._chase_size or self.chase_renderer is None:
             self._rebuild_chase_overlay()
@@ -602,10 +616,11 @@ class DbdOverlayApp:
         self._install_overlay_css(display)
         if not self.demo:
             self.record_state.queued_uploads = count_queued_uploads(self.gsr_recorder.queue_dir)
+        eff_scale = self.config.effective_scale(self.config.record_scale)
         snapshot = self._record_snapshot()
         show_badge = self._record_has_badge(snapshot)
         base_layout = build_record_layout(1.0, show_badge)
-        scaled_layout = build_record_layout(self.config.record_scale, show_badge)
+        scaled_layout = build_record_layout(eff_scale, show_badge)
         window_width = int(round(scaled_layout.window_width))
         window_height = int(round(scaled_layout.window_height))
 
@@ -635,13 +650,15 @@ class DbdOverlayApp:
         if monitor is not None:
             Gtk4LayerShell.set_monitor(window, monitor)
             geometry = monitor.get_geometry()
-            x, y = anchor_origin(
+            x, y = resolve_origin(
                 self.config.record_anchor,
                 geometry.width,
                 geometry.height,
                 window_width,
                 window_height,
                 self.config.record_margin,
+                self.config.record_pos_x,
+                self.config.record_pos_y,
             )
         else:
             x = y = self.config.record_margin
@@ -652,7 +669,7 @@ class DbdOverlayApp:
         self.record_window = window
         self.record_area = area
         self.record_renderer = RecordRenderer(
-            snapshot, self.config, base_layout, self.config.record_scale
+            snapshot, self.config, base_layout, eff_scale
         )
         self._record_size = (window_width, window_height)
 
@@ -699,7 +716,9 @@ class DbdOverlayApp:
             return
         snapshot = self._record_snapshot(now)
         show_badge = self._record_has_badge(snapshot)
-        scaled = build_record_layout(self.config.record_scale, show_badge)
+        scaled = build_record_layout(
+            self.config.effective_scale(self.config.record_scale), show_badge
+        )
         size = (int(round(scaled.window_width)), int(round(scaled.window_height)))
         if self.record_window is None or size != self._record_size or self.record_renderer is None:
             self._rebuild_record_overlay()
@@ -748,13 +767,98 @@ class DbdOverlayApp:
         if self._layout is None:
             return None
         rect = self._layout.close_button
-        scale = self.config.scale
+        scale = self.config.effective_scale(self.config.scale)
         return (
             (SHADOW + rect.x - CLOSE_PADDING) * scale,
             (SHADOW + rect.y - CLOSE_PADDING) * scale,
             (rect.w + CLOSE_PADDING * 2) * scale,
             (rect.h + CLOSE_PADDING * 2) * scale,
         )
+
+    def overlay_dimensions(self) -> dict[str, tuple[int, int]]:
+        in_layout = build_layout(
+            self.config.effective_scale(self.config.scale),
+            self.config.show_numbers,
+            self.config.show_mouse,
+            self.config.show_m4,
+            self.config.show_m5,
+        )
+        hist_cells = self.history_poller.snapshot().cells if self.history_poller else ()
+        hist_layout = build_history_layout(
+            hist_cells,
+            self.config.effective_scale(self.config.history_scale),
+            self.config.history_header,
+        )
+        chase_snap = self.chase_state.snapshot()
+        chase_layout = build_chase_layout(
+            min(chase_snap.count, self.config.chase_limit),
+            self.config.effective_scale(self.config.chase_scale),
+            self.config.chase_stats or chase_snap.count == 0,
+        )
+        rec_layout = build_record_layout(
+            self.config.effective_scale(self.config.record_scale),
+            self._record_has_badge(self._record_snapshot()),
+        )
+        return {
+            "input": (int(round(in_layout.window_width)), int(round(in_layout.window_height))),
+            "history": (
+                int(round(hist_layout.window_width)),
+                int(round(hist_layout.window_height)),
+            ),
+            "chase": (
+                int(round(chase_layout.window_width)),
+                int(round(chase_layout.window_height)),
+            ),
+            "record": (int(round(rec_layout.window_width)), int(round(rec_layout.window_height))),
+        }
+
+    def _reposition_overlay(self, kind: str) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        monitor = self._resolve_monitor(display, self.config.output)
+        if monitor is None:
+            return
+        geom = monitor.get_geometry()
+        dims = self.overlay_dimensions()
+        mapping = {
+            "input": (
+                self.window,
+                self.config.anchor,
+                self.config.margin,
+                self.config.pos_x,
+                self.config.pos_y,
+            ),
+            "history": (
+                self.history_window,
+                self.config.history_anchor,
+                self.config.history_margin,
+                self.config.history_pos_x,
+                self.config.history_pos_y,
+            ),
+            "chase": (
+                self.chase_window,
+                self.config.chase_anchor,
+                self.config.chase_margin,
+                self.config.chase_pos_x,
+                self.config.chase_pos_y,
+            ),
+            "record": (
+                self.record_window,
+                self.config.record_anchor,
+                self.config.record_margin,
+                self.config.record_pos_x,
+                self.config.record_pos_y,
+            ),
+        }
+        entry = mapping.get(kind)
+        if entry is None or entry[0] is None:
+            return
+        win, anchor, margin, px, py = entry
+        w, h = dims[kind]
+        x, y = resolve_origin(anchor, geom.width, geom.height, w, h, margin, px, py)
+        Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.LEFT, x)
+        Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.TOP, y)
 
     def _apply_input_region(self) -> bool:
         if self.window is None:
@@ -834,6 +938,7 @@ class DbdOverlayApp:
                 on_save_token=self._on_save_token,
                 on_clear_token=self._on_clear_token,
                 on_reset_chases=self._on_reset_chases,
+                get_overlay_dimensions=self.overlay_dimensions,
                 keyring_available=has_keyring(),
                 initial_history_status=snapshot.status,
                 has_saved_token=snapshot.has_token,
@@ -916,6 +1021,10 @@ class DbdOverlayApp:
             if self.record_renderer is not None:
                 self.record_renderer.config = self.config
             self._sync_record_overlay()
+        elif field in ("pos_input", "pos_history", "pos_chase", "pos_record"):
+            self._reposition_overlay(field.removeprefix("pos_"))
+        elif field == "record_auto_start":
+            self.audio_monitor.set_start_mode(self.config.record_auto_start)
         elif field == "record_auto_audio":
             if not self.demo:
                 if self.config.show_recording and self.config.record_auto_audio:
@@ -953,7 +1062,11 @@ class DbdOverlayApp:
                 if field == "history_limit":
                     self.history_poller.configure(limit=self.config.history_limit)
             self._schedule_history_rebuild()
-        elif field in ("output", "reset"):
+        elif field in ("output", "reset", "master_scale", "all_scales"):
+            if field == "output" and self.settings is not None:
+                display = Gdk.Display.get_default()
+                if display is not None:
+                    self.settings.set_monitor(self._resolve_monitor(display, self.config.output))
             if self.history_poller is not None:
                 if self.config.show_history:
                     self.history_poller.start()

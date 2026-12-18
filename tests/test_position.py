@@ -1,6 +1,6 @@
 import unittest
 
-from dbd_overlay.position import ANCHORS, anchor_origin
+from dbd_overlay.position import ANCHORS, anchor_origin, origin_to_ratios, resolve_origin
 
 
 class AnchorOriginTests(unittest.TestCase):
@@ -47,6 +47,22 @@ class AnchorOriginTests(unittest.TestCase):
         self.assertEqual(len(ANCHORS), 9)
         self.assertEqual(ANCHORS[0], "top-left")
         self.assertEqual(ANCHORS[-1], "bottom-right")
+
+    def test_free_position_ratios_roundtrip_and_fallback(self):
+        w, h = self.monitor
+        ww, wh = self.window
+        self.assertEqual(
+            resolve_origin("top-left", w, h, ww, wh, 16, None, None),
+            (16, 16),
+        )
+        rx, ry = origin_to_ratios(640, 320, w, h, ww, wh)
+        ox, oy = resolve_origin("top-left", w, h, ww, wh, 16, rx, ry)
+        self.assertAlmostEqual(ox, 640, delta=1)
+        self.assertAlmostEqual(oy, 320, delta=1)
+        self.assertEqual(
+            resolve_origin("top-left", w, h, ww, wh, 16, 1.5, -0.5),
+            (w - ww, 0),
+        )
 
 
 if __name__ == "__main__":

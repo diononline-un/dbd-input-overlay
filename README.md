@@ -14,7 +14,7 @@ Das Overlay liegt als Layer-Shell-Fläche über dem Spiel, nimmt keinen Fokus un
 - Maus: links, rechts, Mitte, Zurück/Vorwärts (M4/M5)
 - Mausbewegungsrichtung als kleiner Kompass mit auslaufendem Zeiger
 - Mausrad-Richtung als kurzer Pfeil
-- Einstellungs-GUI für Monitor, Position, Größe, Farbe und Transparenz
+- Einstellungs-GUI mit 4 aufgeräumten Tabs, interaktiver 16:9-Bildschirmvorschau (freie Drag-&-Drop-Positionierung + 9 magnetische Snap-Punkte), globalem Gesamtgrößen-Regler („Alle zusammen“) und Scrollrad-Schutz auf allen Slidern
 - Optionales zweites Layer-Shell-Overlay für die Entity-Tracker-Match-History („Recent form“-Zellen in Website-Farben, farblos/monochrom oder CVD-Palette; API-Token im System-Keyring via `libsecret`)
 - Optionales drittes Layer-Shell-Overlay für einen manuellen Chase-Timer samt Chase-History (`F1` Start/Stop, `F2` Abbrechen, `F3` History-Reset — frei auf `F1`–`F12` belegbar)
 - Optionales viertes Layer-Shell-Overlay für Match-Recording via GPU Screen Recorder (`F4` Start/Stop, Farbwechsel auf Amber ab 10 Min., Pulsier-Erinnerung nach 2 Min. ohne Aufnahme, Dual-Track-Audio inkl. Discord + Mikrofon & reinem DBD-Sound, automatischer `rclone move`-Upload nach Google Drive inkl. MD5-Validierung)
@@ -74,13 +74,8 @@ Im Einstellungsfenster beendet der Knopf „Beenden“ die App komplett.
 ## Einstellungen
 
 - Monitor: „Aktiver Monitor“, `DP-1`, `DP-2`, `HDMI-A-1`
-- Position: 3x3-Raster mit neun Ankern, plus Randabstand
-- Größe: Scale von 0.6 bis 2.0
-- Farbe: zehn Presets oder freier Hex-Wert, plus Panel-Deckkraft
-- Anzeige: Zahlenreihe und Mauscluster ein- oder ausblenden, dazu M4 und M5 einzeln
-- Match-History (Entity Tracker): eigenes klick-durchlässiges Overlay-Fenster mit eigenem Anker/Größe, Farbstil (`website`, `mono`, `cvd`), Anzahl (`5–45`) und optionaler `Recent form · W–L`-Kopfzeile. Der Personal Token (`et_…`, Scope `read:matches`) landet ausschließlich im System-Keyring (`org.freedesktop.secrets`), nie in `config.toml` (Fallback: Env-Var `ENTITY_TRACKER_TOKEN`).
-- Chase-Timer: drittes unabhängiges, klick-durchlässiges Overlay-Fenster mit Live-Stoppuhr (`0:00.0`), letzten `1–15` Chases als Chips, optionaler Statistikzeile (`# · Ø · Best`) und frei wählbaren globalen F-Tasten-Hotkeys (`F1`–`F12`, Standard `F1` Start/Stop, `F2` Abbrechen, `F3` Reset).
-- Match-Recording (GSR → Google Drive): viertes Overlay-Fenster (`IDLE · F4` / `● AUTO · F4` / `REC 04:12`), das ab `record_warn_minutes` (Standard `10` Min.) auf Amber wechselt und im manuellen Modus nach `record_idle_remind_sec` (Standard `120` Sek. ohne Aufnahme) pulsiert (`NO REC · F4`). Nimmt in `hevc_10bit` (`-bm qp -q ultra`, 1080p60) mit zwei Audiospuren auf (Spur 1: DBD + Discord `WEBRTC VoiceEngine` + Mikrofon; Spur 2: isolierter DBD-Spielsound), verschiebt fertige MP4s per Hook nach `~/Videos/DBD/queue/` und lädt sie via `systemd --user` + `rclone move` (inkl. MD5-Check & `--bwlimit`) nach Google Drive (`./scripts/setup-gdrive-wizard.sh`). Mit aktiviertem **`record_auto_audio`** überwacht das Overlay alle PipeWire-Streams von DBD (inkl. Alt-Tab-Fokus-Schutz), startet die Aufnahme automatisch nach 6 Sek. digitaler Ladebildschirm-Stille (~15–25 Sek. vor Rundenstart) und stoppt erst nach ≥2,5 Sek. Entlade-Stille beim Verlassen der Endgame-Lobby (Spectate & Chat bleiben komplett drauf).
+- Position & Größe (`Layout & Größe`-Tab): Interaktive 16:9-Bildschirmvorschau aller vier Overlays — per Drag-&-Drop stufenlos platzierbar oder per Klick/Magnet auf 9 Snap-Punkte (`Shift` beim Ziehen deaktiviert Magnet-Snap). Ein `Gesamtgröße (Alle)`-Regler (`master_scale`) skaliert alle Overlays gemeinsam, ergänzt durch Einzelgrößen-Feintuning und `Alle angleichen`.
+- Match-Recording (GSR → Google Drive): viertes Overlay-Fenster (`IDLE · F4` / `● AUTO · F4` / `REC 04:12`), das ab `record_warn_minutes` (Standard `10` Min.) auf Amber wechselt und im manuellen Modus nach `record_idle_remind_sec` (Standard `120` Sek. ohne Aufnahme) pulsiert (`NO REC · F4`). Nimmt in `hevc_10bit` (`-bm qp -q ultra`, 1080p60) mit zwei Audiospuren auf (Spur 1: DBD + Discord `WEBRTC VoiceEngine` + Mikrofon; Spur 2: isolierter DBD-Spielsound), verschiebt fertige MP4s per Hook nach `~/Videos/DBD/queue/` und lädt sie via `systemd --user` + `rclone move` (inkl. MD5-Check & `--bwlimit`) nach Google Drive (`./scripts/setup-gdrive-wizard.sh`). Mit aktiviertem **`record_auto_audio`** startet die Aufnahme wahlweise schon **ab Beitritt in die Pre-Game-Lobby** (`record_auto_start = "prelobby"`, inkl. Lobby-Chat & Offerings) oder **erst im Match-Ladebildschirm** (`"loadscreen"`) und stoppt erst beim Verlassen der Endgame-Lobby.
 
 Änderungen werden live übernommen und automatisch in `~/.config/dbd-input-overlay/config.toml` gespeichert. Das Einstellungsfenster liegt als Layer-Shell-Fläche über dem Spiel und erscheint deshalb auch in Aufnahmen, solange es offen ist.
 
