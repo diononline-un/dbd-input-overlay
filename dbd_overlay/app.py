@@ -5,9 +5,11 @@ import ctypes
 import math
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -52,8 +54,17 @@ from .layout import (  # noqa: E402
     build_chase_layout,
     build_history_layout,
     build_layout,
+    build_map_layout,
     build_record_layout,
 )
+from .map_callout import (  # noqa: E402
+    MapCalloutSnapshot,
+    MapCalloutState,
+    OcrMatch,
+    load_map_catalog,
+    match_ocr_banner,
+)
+from .platform_linux import active_output_name, capture_and_ocr_banner  # noqa: E402
 from .position import ANCHORS, resolve_origin  # noqa: E402
 from .recorder import (  # noqa: E402
     AudioAutoMonitor,
@@ -62,7 +73,13 @@ from .recorder import (  # noqa: E402
     RecordState,
     count_queued_uploads,
 )
-from .render import ChaseRenderer, HistoryRenderer, OverlayRenderer, RecordRenderer  # noqa: E402
+from .render import (  # noqa: E402
+    ChaseRenderer,
+    HistoryRenderer,
+    MapCalloutRenderer,
+    OverlayRenderer,
+    RecordRenderer,
+)
 from .settings import SettingsWindow  # noqa: E402
 from .state import OverlayState  # noqa: E402
 
@@ -76,19 +93,11 @@ def _debug(message: str) -> None:
 
 
 def _active_output_name() -> str:
-    for command in ("qdbus6", "qdbus"):
-        try:
-            result = subprocess.run(
-                [command, "org.kde.KWin", "/KWin", "org.kde.KWin.activeOutputName"],
-                capture_output=True,
-                text=True,
-                timeout=0.7,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            continue
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    return ""
+    return active_output_name()
+
+
+def _use_layer_shell() -> bool:
+    return Gtk4LayerShell is not None and bool(Gtk4LayerShell.is_supported())
 
 
 class DbdOverlayApp:
@@ -108,10 +117,17 @@ class DbdOverlayApp:
         self.state = OverlayState()
         self.chase_state = ChaseState()
         self.record_state = RecordState()
+        self.map_catalog = load_map_catalog()
+        self.map_state = MapCalloutState(
+            self.map_catalog,
+            include_custom_variants=config.map_custom_variants,
+        )
         self.gsr_recorder = GsrRecorder()
         self.audio_monitor = AudioAutoMonitor(
             is_recording=lambda: self.record_state.running,
             on_trigger=lambda action: GLib.idle_add(self._on_auto_record_trigger, action),
+            on_phase=lambda phase: GLib.idle_add(self._on_audio_phase, phase),
+            record_enabled=lambda: self.config.show_recording and self.config.record_auto_audio,
             start_mode=config.record_auto_start,
         )
         self.reader: InputReader | None = None
@@ -130,11 +146,15 @@ class DbdOverlayApp:
         self.record_window: Gtk.Window | None = None
         self.record_area: Gtk.DrawingArea | None = None
         self.record_renderer: RecordRenderer | None = None
+        self.map_window: Gtk.Window | None = None
+        self.map_area: Gtk.DrawingArea | None = None
+        self.map_renderer: MapCalloutRenderer | None = None
         self.settings: SettingsWindow | None = None
         self._layout = None
         self._history_size: tuple[int, int] = (0, 0)
         self._chase_size: tuple[int, int] = (0, 0)
         self._record_size: tuple[int, int] = (0, 0)
+        self._map_size: tuple[int, int] = (0, 0)
         self._last_tick = time.monotonic()
         self._last_rec_poll = 0.0
         self._last_rec_second = -1
@@ -143,6 +163,9 @@ class DbdOverlayApp:
         self._history_rebuild_source = 0
         self._chase_rebuild_source = 0
         self._record_rebuild_source = 0
+        self._map_rebuild_source = 0
+        self._ocr_gen = 0
+        self._ocr_matched_gen = -1
         self._save_source = 0
         self._hover_close = False
         self._css_installed = False
@@ -176,10 +199,28 @@ class DbdOverlayApp:
                 self._create_chase_overlay(app)
             if self.config.show_recording:
                 self._create_record_overlay(app)
+            if self.config.show_map:
+                self._create_map_overlay(app)
             if not self.no_settings:
                 self._show_settings(app)
         else:
             self._show_settings(app)
+
+    def _wants_audio_monitor(self) -> bool:
+        return (self.config.show_recording and self.config.record_auto_audio) or (
+            self.config.show_map and self.config.map_auto_detect
+        )
+
+    def _sync_audio_monitor_state(self) -> None:
+        if self.demo:
+            return
+        if self._wants_audio_monitor():
+            self.audio_monitor.start()
+        else:
+            self.audio_monitor.stop()
+        if not (self.config.show_recording and self.config.record_auto_audio):
+            self.record_state.auto_armed = False
+            self.record_state.audio_hint = ""
 
     def _ensure_runtime(self) -> None:
         if self._runtime_started:
@@ -188,6 +229,7 @@ class DbdOverlayApp:
         if self.demo:
             self.chase_state.seed_demo()
             self.record_state.seed_demo()
+            self.map_state.seed_demo()
         else:
             self.reader = InputReader(
                 self.events,
@@ -195,7 +237,7 @@ class DbdOverlayApp:
                 mouse_hint=self.config.mouse_device,
             )
             self.reader.start()
-            if self.config.show_recording and self.config.record_auto_audio:
+            if self._wants_audio_monitor():
                 self.audio_monitor.start()
         self.history_poller = HistoryPoller(
             token=load_api_token(),
@@ -243,38 +285,19 @@ class DbdOverlayApp:
         area.set_draw_func(self._draw)
         window.set_child(area)
 
-        Gtk4LayerShell.init_for_window(window)
-        Gtk4LayerShell.set_namespace(window, "dbd-input-overlay")
-        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
-        Gtk4LayerShell.set_exclusive_zone(window, -1)
-        Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
-
         monitor = self._resolve_monitor(display, self.config.output)
-        if monitor is not None:
-            Gtk4LayerShell.set_monitor(window, monitor)
-            geometry = monitor.get_geometry()
-            x, y = resolve_origin(
-                self.config.anchor,
-                geometry.width,
-                geometry.height,
-                window_width,
-                window_height,
-                self.config.margin,
-                self.config.pos_x,
-                self.config.pos_y,
-            )
-        else:
-            if self.config.output:
-                print(
-                    f"dbd-input-overlay: monitor {self.config.output!r} not found, using default",
-                    file=sys.stderr,
-                )
-            x = y = self.config.margin
-
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+        x, y = self._place_overlay_window(
+            window,
+            "dbd-input-overlay",
+            monitor,
+            self.config.anchor,
+            window_width,
+            window_height,
+            self.config.margin,
+            self.config.pos_x,
+            self.config.pos_y,
+            warn_missing=True,
+        )
 
         self.window = window
         self.area = area
@@ -296,6 +319,90 @@ class DbdOverlayApp:
         window.present()
         GLib.idle_add(self._apply_input_region)
         return True
+
+    def _place_overlay_window(
+        self,
+        window: Gtk.Window,
+        namespace: str,
+        monitor: Gdk.Monitor | None,
+        anchor: str,
+        window_width: int,
+        window_height: int,
+        margin: int,
+        pos_x: float | None,
+        pos_y: float | None,
+        *,
+        warn_missing: bool = False,
+    ) -> tuple[int, int]:
+        geom_x = geom_y = 0
+        if monitor is not None:
+            geometry = monitor.get_geometry()
+            geom_x, geom_y = geometry.x, geometry.y
+            x, y = resolve_origin(
+                anchor,
+                geometry.width,
+                geometry.height,
+                window_width,
+                window_height,
+                margin,
+                pos_x,
+                pos_y,
+            )
+        else:
+            if warn_missing and self.config.output:
+                print(
+                    f"dbd-input-overlay: monitor {self.config.output!r} not found, using default",
+                    file=sys.stderr,
+                )
+            x = y = margin
+
+        if _use_layer_shell():
+            Gtk4LayerShell.init_for_window(window)
+            Gtk4LayerShell.set_namespace(window, namespace)
+            Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
+            Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
+            Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
+            Gtk4LayerShell.set_exclusive_zone(window, -1)
+            Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
+            if monitor is not None:
+                Gtk4LayerShell.set_monitor(window, monitor)
+            Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
+            Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+        else:
+            GLib.idle_add(self._apply_x11_fallback_hints, window, geom_x + x, geom_y + y)
+        return x, y
+
+    @staticmethod
+    def _apply_x11_fallback_hints(window: Gtk.Window, abs_x: int, abs_y: int) -> bool:
+        surface = window.get_surface()
+        if surface is None:
+            return GLib.SOURCE_CONTINUE
+        get_xid = getattr(surface, "get_xid", None)
+        if callable(get_xid):
+            xid = str(get_xid())
+            if shutil.which("xdotool"):
+                subprocess.Popen(
+                    ["xdotool", "windowmove", xid, str(abs_x), str(abs_y)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            if shutil.which("xprop"):
+                subprocess.Popen(
+                    [
+                        "xprop",
+                        "-id",
+                        xid,
+                        "-f",
+                        "_NET_WM_STATE",
+                        "32a",
+                        "-set",
+                        "_NET_WM_STATE",
+                        "_NET_WM_STATE_ABOVE,_NET_WM_STATE_SKIP_TASKBAR",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+        return GLib.SOURCE_REMOVE
 
     def _install_overlay_css(self, display: Gdk.Display) -> None:
         if self._css_installed:
@@ -371,33 +478,18 @@ class DbdOverlayApp:
         area.set_draw_func(self._draw_history)
         window.set_child(area)
 
-        Gtk4LayerShell.init_for_window(window)
-        Gtk4LayerShell.set_namespace(window, "dbd-input-overlay-history")
-        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
-        Gtk4LayerShell.set_exclusive_zone(window, -1)
-        Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
-
         monitor = self._resolve_monitor(display, self.config.output)
-        if monitor is not None:
-            Gtk4LayerShell.set_monitor(window, monitor)
-            geometry = monitor.get_geometry()
-            x, y = resolve_origin(
-                self.config.history_anchor,
-                geometry.width,
-                geometry.height,
-                window_width,
-                window_height,
-                self.config.history_margin,
-                self.config.history_pos_x,
-                self.config.history_pos_y,
-            )
-        else:
-            x = y = self.config.history_margin
-
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+        self._place_overlay_window(
+            window,
+            "dbd-input-overlay-history",
+            monitor,
+            self.config.history_anchor,
+            window_width,
+            window_height,
+            self.config.history_margin,
+            self.config.history_pos_x,
+            self.config.history_pos_y,
+        )
 
         self.history_window = window
         self.history_area = area
@@ -502,33 +594,18 @@ class DbdOverlayApp:
         area.set_draw_func(self._draw_chase)
         window.set_child(area)
 
-        Gtk4LayerShell.init_for_window(window)
-        Gtk4LayerShell.set_namespace(window, "dbd-input-overlay-chase")
-        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
-        Gtk4LayerShell.set_exclusive_zone(window, -1)
-        Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
-
         monitor = self._resolve_monitor(display, self.config.output)
-        if monitor is not None:
-            Gtk4LayerShell.set_monitor(window, monitor)
-            geometry = monitor.get_geometry()
-            x, y = resolve_origin(
-                self.config.chase_anchor,
-                geometry.width,
-                geometry.height,
-                window_width,
-                window_height,
-                self.config.chase_margin,
-                self.config.chase_pos_x,
-                self.config.chase_pos_y,
-            )
-        else:
-            x = y = self.config.chase_margin
-
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+        self._place_overlay_window(
+            window,
+            "dbd-input-overlay-chase",
+            monitor,
+            self.config.chase_anchor,
+            window_width,
+            window_height,
+            self.config.chase_margin,
+            self.config.chase_pos_x,
+            self.config.chase_pos_y,
+        )
 
         self.chase_window = window
         self.chase_area = area
@@ -638,33 +715,18 @@ class DbdOverlayApp:
         area.set_draw_func(self._draw_record)
         window.set_child(area)
 
-        Gtk4LayerShell.init_for_window(window)
-        Gtk4LayerShell.set_namespace(window, "dbd-input-overlay-record")
-        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.TOP, True)
-        Gtk4LayerShell.set_anchor(window, Gtk4LayerShell.Edge.LEFT, True)
-        Gtk4LayerShell.set_exclusive_zone(window, -1)
-        Gtk4LayerShell.set_keyboard_mode(window, Gtk4LayerShell.KeyboardMode.NONE)
-
         monitor = self._resolve_monitor(display, self.config.output)
-        if monitor is not None:
-            Gtk4LayerShell.set_monitor(window, monitor)
-            geometry = monitor.get_geometry()
-            x, y = resolve_origin(
-                self.config.record_anchor,
-                geometry.width,
-                geometry.height,
-                window_width,
-                window_height,
-                self.config.record_margin,
-                self.config.record_pos_x,
-                self.config.record_pos_y,
-            )
-        else:
-            x = y = self.config.record_margin
-
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.LEFT, x)
-        Gtk4LayerShell.set_margin(window, Gtk4LayerShell.Edge.TOP, y)
+        self._place_overlay_window(
+            window,
+            "dbd-input-overlay-record",
+            monitor,
+            self.config.record_anchor,
+            window_width,
+            window_height,
+            self.config.record_margin,
+            self.config.record_pos_x,
+            self.config.record_pos_y,
+        )
 
         self.record_window = window
         self.record_area = area
@@ -727,6 +789,210 @@ class DbdOverlayApp:
             self.record_renderer.layout = build_record_layout(1.0, show_badge)
             if self.record_area is not None:
                 self.record_area.queue_draw()
+
+    @staticmethod
+    def _map_layout_for_snapshot(snap: MapCalloutSnapshot, scale: float):
+        floor_count = len(snap.floors) if snap.mode == "active" else 1
+        picker_rows = max(1, len(snap.picker_items)) if snap.picker_open else 4
+        return build_map_layout(
+            mode=snap.mode,
+            floor_count=max(1, floor_count),
+            picker_open=snap.picker_open,
+            scale=scale,
+            picker_rows=picker_rows,
+        )
+
+    def _create_map_overlay(self, app: Gtk.Application) -> bool:
+        if not self.config.show_map:
+            self._destroy_map_overlay()
+            return True
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+
+        self._install_overlay_css(display)
+        eff_scale = self.config.effective_scale(self.config.map_scale)
+        snapshot = self.map_state.snapshot()
+        base_layout = self._map_layout_for_snapshot(snapshot, 1.0)
+        scaled_layout = self._map_layout_for_snapshot(snapshot, eff_scale)
+        window_width = int(round(scaled_layout.window_width))
+        window_height = int(round(scaled_layout.window_height))
+
+        window = Gtk.Window(application=app)
+        window.add_css_class("dbd-overlay")
+        window.set_title("dbd-input-overlay-map")
+        window.set_decorated(False)
+        window.set_resizable(False)
+        window.set_can_focus(False)
+        window.set_default_size(window_width, window_height)
+
+        area = Gtk.DrawingArea()
+        area.set_content_width(window_width)
+        area.set_content_height(window_height)
+        area.set_draw_func(self._draw_map)
+        window.set_child(area)
+
+        monitor = self._resolve_monitor(display, self.config.output)
+        self._place_overlay_window(
+            window,
+            "dbd-input-overlay-map",
+            monitor,
+            self.config.map_anchor,
+            window_width,
+            window_height,
+            self.config.map_margin,
+            self.config.map_pos_x,
+            self.config.map_pos_y,
+        )
+
+        self.map_window = window
+        self.map_area = area
+        self.map_renderer = MapCalloutRenderer(snapshot, self.config, base_layout, eff_scale)
+        self._map_size = (window_width, window_height)
+
+        window.present()
+        GLib.idle_add(self._apply_map_input_region)
+        return True
+
+    def _destroy_map_overlay(self) -> None:
+        if self.map_window is not None:
+            self.map_window.destroy()
+        self.map_window = None
+        self.map_area = None
+        self.map_renderer = None
+        self._map_size = (0, 0)
+
+    def _rebuild_map_overlay(self) -> bool:
+        self._map_rebuild_source = 0
+        self._app.hold()
+        try:
+            self._destroy_map_overlay()
+            if self.config.show_map:
+                self._create_map_overlay(self._app)
+        finally:
+            self._app.release()
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_map_rebuild(self) -> None:
+        if self._map_rebuild_source:
+            GLib.source_remove(self._map_rebuild_source)
+        self._map_rebuild_source = GLib.timeout_add(90, self._rebuild_map_overlay)
+
+    def _apply_map_input_region(self) -> bool:
+        if self.map_window is None:
+            return GLib.SOURCE_REMOVE
+        surface = self.map_window.get_surface()
+        if surface is None:
+            return GLib.SOURCE_CONTINUE
+        surface.set_input_region(cairo.Region())
+        surface.set_opaque_region(cairo.Region())
+        return GLib.SOURCE_REMOVE
+
+    def _sync_map_overlay(self, now: float | None = None) -> None:
+        if not self.config.show_map:
+            return
+        snapshot = self.map_state.snapshot(now)
+        eff_scale = self.config.effective_scale(self.config.map_scale)
+        scaled = self._map_layout_for_snapshot(snapshot, eff_scale)
+        size = (int(round(scaled.window_width)), int(round(scaled.window_height)))
+        if self.map_window is None or size != self._map_size or self.map_renderer is None:
+            self._rebuild_map_overlay()
+        else:
+            self.map_renderer.snapshot = snapshot
+            self.map_renderer.layout = self._map_layout_for_snapshot(snapshot, 1.0)
+            if self.map_area is not None:
+                self.map_area.queue_draw()
+
+    def _on_audio_phase(self, phase: str) -> bool:
+        _debug(f"audio phase: {phase}")
+        if not self.config.show_map or not self.config.map_auto_detect:
+            return GLib.SOURCE_REMOVE
+        if phase == "trial_spawn":
+            self._start_spawn_ocr_burst()
+        elif phase == "lobby_return":
+            self._ocr_gen += 1
+            if self.map_state.on_lobby_return():
+                self._sync_map_overlay()
+                if self.settings is not None:
+                    self.settings.refresh_map_preview()
+        return GLib.SOURCE_REMOVE
+
+    def _banner_crop_geometry(self) -> tuple[int, int, int, int, str] | None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return None
+        monitor = self._resolve_monitor(display, self.config.output)
+        if monitor is None:
+            return None
+        geom = monitor.get_geometry()
+        x = geom.x
+        y = geom.y + int(geom.height * 0.68)
+        w = int(geom.width * 0.50)
+        h = int(geom.height * 0.28)
+        out_name = monitor.get_connector() or self.config.output or ""
+        return x, y, w, h, out_name
+
+    def _start_spawn_ocr_burst(self) -> None:
+        self._ocr_gen += 1
+        gen = self._ocr_gen
+        for delay_ms in (700, 1800, 3000):
+            GLib.timeout_add(delay_ms, self._fire_ocr_shot, gen, False)
+
+    def _trigger_single_ocr_scan(self) -> None:
+        self._ocr_gen += 1
+        self._fire_ocr_shot(self._ocr_gen, True)
+
+    def _fire_ocr_shot(self, gen: int, manual: bool) -> bool:
+        if gen != self._ocr_gen:
+            return GLib.SOURCE_REMOVE
+        if not manual and self._ocr_matched_gen == gen:
+            return GLib.SOURCE_REMOVE
+        crop = self._banner_crop_geometry()
+        if crop is None:
+            return GLib.SOURCE_REMOVE
+        x, y, w, h, out_name = crop
+
+        def _worker() -> None:
+            raw_text = capture_and_ocr_banner(x, y, w, h, output_name=out_name)
+            match = match_ocr_banner(raw_text, self.map_catalog) if raw_text else None
+            GLib.idle_add(self._on_ocr_result, gen, raw_text, match, manual)
+
+        threading.Thread(target=_worker, name="dbd-map-ocr", daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    def _on_ocr_result(
+        self,
+        gen: int,
+        raw_text: str,
+        match: OcrMatch | None,
+        manual: bool,
+    ) -> bool:
+        if gen != self._ocr_gen:
+            return GLib.SOURCE_REMOVE
+        if match is not None:
+            if not match.realm_only:
+                self._ocr_matched_gen = gen
+                self.map_state.apply_ocr_match(match)
+                self._sync_map_overlay()
+                if self.settings is not None:
+                    self.settings.refresh_map_preview()
+            elif self._ocr_matched_gen != gen:
+                self.map_state.apply_ocr_match(match)
+                self._sync_map_overlay()
+                if self.settings is not None:
+                    self.settings.refresh_map_preview()
+        elif manual and self.settings is not None:
+            note = "No trial banner detected in bottom-left region"
+            if not shutil.which("tesseract"):
+                note = "tesseract-ocr not installed (needed for spawn banner OCR)"
+            self.settings.refresh_map_preview(note)
+        return GLib.SOURCE_REMOVE
+
+    def _on_map_settings_action(self, action: str) -> None:
+        if action == "rescan":
+            self._trigger_single_ocr_scan()
+            return
+        self._sync_map_overlay()
 
     def _on_auto_record_trigger(self, action: str) -> bool:
         if not self.config.show_recording or not self.config.record_auto_audio:
@@ -799,6 +1065,19 @@ class DbdOverlayApp:
             self.config.effective_scale(self.config.record_scale),
             self._record_has_badge(self._record_snapshot()),
         )
+        map_snap = self.map_state.snapshot()
+        if map_snap.mode == "hidden":
+            map_layout = build_map_layout(
+                "active",
+                1,
+                False,
+                self.config.effective_scale(self.config.map_scale),
+            )
+        else:
+            map_layout = self._map_layout_for_snapshot(
+                map_snap,
+                self.config.effective_scale(self.config.map_scale),
+            )
         return {
             "input": (int(round(in_layout.window_width)), int(round(in_layout.window_height))),
             "history": (
@@ -810,6 +1089,7 @@ class DbdOverlayApp:
                 int(round(chase_layout.window_height)),
             ),
             "record": (int(round(rec_layout.window_width)), int(round(rec_layout.window_height))),
+            "map": (int(round(map_layout.window_width)), int(round(map_layout.window_height))),
         }
 
     def _reposition_overlay(self, kind: str) -> None:
@@ -850,6 +1130,13 @@ class DbdOverlayApp:
                 self.config.record_pos_x,
                 self.config.record_pos_y,
             ),
+            "map": (
+                self.map_window,
+                self.config.map_anchor,
+                self.config.map_margin,
+                self.config.map_pos_x,
+                self.config.map_pos_y,
+            ),
         }
         entry = mapping.get(kind)
         if entry is None or entry[0] is None:
@@ -857,8 +1144,11 @@ class DbdOverlayApp:
         win, anchor, margin, px, py = entry
         w, h = dims[kind]
         x, y = resolve_origin(anchor, geom.width, geom.height, w, h, margin, px, py)
-        Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.LEFT, x)
-        Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.TOP, y)
+        if _use_layer_shell():
+            Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.LEFT, x)
+            Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.TOP, y)
+        else:
+            self._apply_x11_fallback_hints(win, geom.x + x, geom.y + y)
 
     def _apply_input_region(self) -> bool:
         if self.window is None:
@@ -942,6 +1232,9 @@ class DbdOverlayApp:
                 keyring_available=has_keyring(),
                 initial_history_status=snapshot.status,
                 has_saved_token=snapshot.has_token,
+                map_catalog=self.map_catalog,
+                map_state=self.map_state,
+                on_map_action=self._on_map_settings_action,
             )
         self.settings.present()
 
@@ -993,6 +1286,7 @@ class DbdOverlayApp:
                 (self.history_renderer, self.history_area),
                 (self.chase_renderer, self.chase_area),
                 (self.record_renderer, self.record_area),
+                (self.map_renderer, self.map_area),
             ):
                 if renderer is not None:
                     renderer.config = self.config
@@ -1021,18 +1315,12 @@ class DbdOverlayApp:
             if self.record_renderer is not None:
                 self.record_renderer.config = self.config
             self._sync_record_overlay()
-        elif field in ("pos_input", "pos_history", "pos_chase", "pos_record"):
+        elif field in ("pos_input", "pos_history", "pos_chase", "pos_record", "pos_map"):
             self._reposition_overlay(field.removeprefix("pos_"))
         elif field == "record_auto_start":
             self.audio_monitor.set_start_mode(self.config.record_auto_start)
         elif field == "record_auto_audio":
-            if not self.demo:
-                if self.config.show_recording and self.config.record_auto_audio:
-                    self.audio_monitor.start()
-                else:
-                    self.audio_monitor.stop()
-                    self.record_state.auto_armed = False
-                    self.record_state.audio_hint = ""
+            self._sync_audio_monitor_state()
             self._sync_record_overlay()
         elif field in (
             "show_recording",
@@ -1040,14 +1328,27 @@ class DbdOverlayApp:
             "record_scale",
             "record_margin",
         ):
-            if not self.demo and field == "show_recording":
-                if self.config.show_recording and self.config.record_auto_audio:
-                    self.audio_monitor.start()
-                else:
-                    self.audio_monitor.stop()
-                    self.record_state.auto_armed = False
-                    self.record_state.audio_hint = ""
+            if field == "show_recording":
+                self._sync_audio_monitor_state()
             self._schedule_record_rebuild()
+        elif field == "map_picker_key":
+            if self.map_renderer is not None:
+                self.map_renderer.config = self.config
+            self._sync_map_overlay()
+        elif field == "map_auto_detect":
+            self._sync_audio_monitor_state()
+        elif field == "map_custom_variants":
+            self.map_state.set_include_custom_variants(self.config.map_custom_variants)
+            self._sync_map_overlay()
+        elif field in (
+            "show_map",
+            "map_anchor",
+            "map_scale",
+            "map_margin",
+        ):
+            if field == "show_map":
+                self._sync_audio_monitor_state()
+            self._schedule_map_rebuild()
         elif field in (
             "show_history",
             "history_anchor",
@@ -1063,6 +1364,9 @@ class DbdOverlayApp:
                     self.history_poller.configure(limit=self.config.history_limit)
             self._schedule_history_rebuild()
         elif field in ("output", "reset", "master_scale", "all_scales"):
+            if field == "reset":
+                self.map_state.set_include_custom_variants(self.config.map_custom_variants)
+                self._sync_audio_monitor_state()
             if field == "output" and self.settings is not None:
                 display = Gdk.Display.get_default()
                 if display is not None:
@@ -1075,6 +1379,7 @@ class DbdOverlayApp:
             self._schedule_history_rebuild()
             self._schedule_chase_rebuild()
             self._schedule_record_rebuild()
+            self._schedule_map_rebuild()
         else:
             self._schedule_rebuild()
         self._schedule_save()
@@ -1145,6 +1450,10 @@ class DbdOverlayApp:
         if self.record_renderer is not None:
             self.record_renderer.draw(area, cr, width, height)
 
+    def _draw_map(self, area: Gtk.DrawingArea, cr: cairo.Context, width: int, height: int) -> None:
+        if self.map_renderer is not None:
+            self.map_renderer.draw(area, cr, width, height)
+
     def _tick(self) -> bool:
         now = time.monotonic()
         dt = min(0.1, now - self._last_tick)
@@ -1166,7 +1475,20 @@ class DbdOverlayApp:
                     self.chase_area.queue_draw()
         if self.config.show_recording:
             self._tick_recording(now)
+        if self.config.show_map:
+            self._tick_map(now)
         return GLib.SOURCE_CONTINUE
+
+    def _tick_map(self, now: float) -> None:
+        if not self.map_state.picker_open:
+            return
+        if self.map_state.tick(now):
+            self._sync_map_overlay(now)
+            return
+        if self.map_renderer is not None:
+            self.map_renderer.snapshot = self.map_state.snapshot(now)
+            if self.map_area is not None:
+                self.map_area.queue_draw()
 
     def _tick_recording(self, now: float) -> None:
         badge_changed = False
@@ -1212,10 +1534,24 @@ class DbdOverlayApp:
                 return
             kind = action[0]
             if kind == "key":
-                if action[2]:
-                    self.state.press_key(action[1], source)
+                key_name, pressed = action[1], action[2]
+                if pressed:
+                    was_active = self.state.is_active(key_name)
+                    self.state.press_key(key_name, source)
+                    if (
+                        not was_active
+                        and self.config.show_map
+                        and not settings_open
+                        and self.map_state.picker_open
+                        and key_name
+                        in ("W", "A", "S", "D", "E", "F", "SPACE", "1", "2", "3", "4", "5")
+                    ):
+                        if self.map_state.handle_picker_input(key_name):
+                            self._sync_map_overlay()
+                            if self.settings is not None:
+                                self.settings.refresh_map_preview()
                 else:
-                    self.state.release_key(action[1], source)
+                    self.state.release_key(key_name, source)
             elif kind == "button":
                 if action[2]:
                     self.state.press_button(action[1], source)
@@ -1228,6 +1564,7 @@ class DbdOverlayApp:
             elif kind == "mod":
                 self.chase_state.handle_modifier(action[1], action[2], source)
                 self.record_state.handle_modifier(action[1], action[2], source)
+                self.map_state.handle_modifier(action[1], action[2], source)
             elif kind == "hotkey":
                 if not action[2] or (self.config.show_chase and not settings_open):
                     outcome = self.chase_state.handle_hotkey(
@@ -1249,6 +1586,30 @@ class DbdOverlayApp:
                     )
                     if rec_action is not None:
                         self._toggle_recording(rec_action)
+                if not action[2] or (self.config.show_map and not settings_open):
+                    map_hk = self.map_state.handle_hotkey(
+                        action[1],
+                        action[2],
+                        source,
+                        picker_key=self.config.map_picker_key,
+                    )
+                    if map_hk is not None:
+                        self._sync_map_overlay()
+            elif kind == "numpad":
+                if self.config.show_map and not settings_open:
+                    np_out = self.map_state.handle_numpad(action[1])
+                    if np_out == "rescan":
+                        self._trigger_single_ocr_scan()
+                    elif np_out is not None:
+                        self._sync_map_overlay()
+                        if self.settings is not None:
+                            self.settings.refresh_map_preview()
+            elif kind == "picker_key":
+                if self.config.show_map and not settings_open and self.map_state.picker_open:
+                    if self.map_state.handle_picker_input(action[1]):
+                        self._sync_map_overlay()
+                        if self.settings is not None:
+                            self.settings.refresh_map_preview()
 
     def _quit(self) -> bool:
         if self._save_source:
@@ -1313,6 +1674,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--history-palette", choices=PALETTES, help="Match history color mode")
     parser.add_argument("--chase", action="store_true", help="Show the manual Chase Timer overlay")
     parser.add_argument("--recording", action="store_true", help="Show the Match Recording overlay")
+    parser.add_argument("--map", action="store_true", help="Show the Comp Clock Callout Map overlay")
     parser.add_argument("--no-settings", action="store_true", help="Start the overlay without the settings window")
     parser.add_argument("--keyboard", default="", help="Only use keyboards whose name contains this")
     parser.add_argument("--mouse", default="", help="Only use pointers whose name contains this")
@@ -1330,12 +1692,32 @@ def main(argv: list[str] | None = None) -> int:
     if args.list_devices:
         return list_devices()
 
-    if Gtk4LayerShell is None:
-        print("dbd-input-overlay: gtk4-layer-shell is missing.", file=sys.stderr)
-        print("Install it with: sudo pacman -S gtk4-layer-shell", file=sys.stderr)
-        if _LAYER_SHELL_ERROR:
-            print(f"Details: {_LAYER_SHELL_ERROR}", file=sys.stderr)
-        return 1
+    try:
+        Gtk.init()
+    except Exception:
+        pass
+
+    if not _use_layer_shell():
+        if (
+            os.environ.get("WAYLAND_DISPLAY")
+            and os.environ.get("DISPLAY")
+            and not os.environ.get("_DBD_X11_FALLBACK")
+        ):
+            print(
+                "dbd-input-overlay: Wayland layer-shell unavailable on this compositor; "
+                "falling back to XWayland (GDK_BACKEND=x11).",
+                file=sys.stderr,
+            )
+            env = dict(os.environ)
+            env["GDK_BACKEND"] = "x11"
+            env["_DBD_X11_FALLBACK"] = "1"
+            argv_exec = [sys.executable, "-m", "dbd_overlay", *(argv if argv is not None else sys.argv[1:])]
+            os.execvpe(sys.executable, argv_exec, env)
+        print(
+            "dbd-input-overlay: running in standard undecorated GTK4 fallback mode "
+            "(gtk4-layer-shell inactive).",
+            file=sys.stderr,
+        )
 
     try:
         config = load_config(args.config)
@@ -1371,6 +1753,8 @@ def main(argv: list[str] | None = None) -> int:
         config.show_chase = True
     if args.recording:
         config.show_recording = True
+    if args.map:
+        config.show_map = True
     if args.keyboard:
         config.keyboard_device = args.keyboard
     if args.mouse:

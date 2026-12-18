@@ -1,14 +1,17 @@
 import unittest
 
-from evdev import ecodes
-
-from dbd_overlay.devices import is_keyboard_caps, is_pointer_caps, is_virtual_name, pointer_score
+try:
+    from evdev import ecodes
+    from dbd_overlay.devices import is_keyboard_caps, is_pointer_caps, is_virtual_name, pointer_score
+except ImportError:
+    ecodes = None  # type: ignore[assignment]
 
 
 def caps(keys=(), rels=()):
     return {ecodes.EV_KEY: list(keys), ecodes.EV_REL: list(rels)}
 
 
+@unittest.skipIf(ecodes is None, "Linux evdev only")
 class CapsTests(unittest.TestCase):
     def test_wasd_keyboard(self):
         self.assertTrue(

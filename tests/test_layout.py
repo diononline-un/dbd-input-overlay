@@ -5,6 +5,7 @@ from dbd_overlay.layout import (
     build_chase_layout,
     build_history_layout,
     build_layout,
+    build_map_layout,
     build_record_layout,
 )
 
@@ -116,6 +117,34 @@ class LayoutTests(unittest.TestCase):
         self.assertLessEqual(plain.pill_rect.x + plain.pill_rect.w, plain.card_width)
         assert with_badge.badge_rect is not None
         self.assertLessEqual(with_badge.badge_rect.x + with_badge.badge_rect.w, with_badge.card_width)
+
+    def test_map_layout_idle_single_dual_and_picker_modes(self):
+        hidden = build_map_layout("hidden", 1, False, 1.0)
+        idle = build_map_layout("idle", 1, False, 1.0)
+        single = build_map_layout("active", 1, False, 1.0)
+        dual = build_map_layout("active", 2, False, 1.0)
+        with_picker = build_map_layout("active", 1, True, 1.25, picker_rows=4)
+
+        self.assertEqual(hidden.mode, "hidden")
+        self.assertEqual(len(hidden.floor_rects), 0)
+        self.assertIsNotNone(idle.pill_rect)
+        self.assertEqual(idle.card_width, 196.0)
+        self.assertEqual(idle.card_height, 38.0)
+
+        self.assertEqual(len(single.floor_rects), 1)
+        self.assertEqual(single.card_width, 232.0)
+        self.assertEqual(single.card_height, 264.0)
+
+        self.assertEqual(len(dual.floor_rects), 2)
+        self.assertEqual(dual.card_width, 388.0)
+        self.assertGreater(dual.floor_rects[1].x, dual.floor_rects[0].x + dual.floor_rects[0].w)
+
+        self.assertIsNotNone(with_picker.picker_input_rect)
+        self.assertEqual(len(with_picker.picker_row_rects), 4)
+        self.assertGreater(with_picker.card_height, single.card_height * 1.25)
+        for rect in with_picker.picker_row_rects:
+            self.assertLessEqual(rect.x + rect.w, with_picker.card_width + 1e-6)
+            self.assertLessEqual(rect.y + rect.h, with_picker.card_height + 1e-6)
 
 
 if __name__ == "__main__":

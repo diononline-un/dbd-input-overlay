@@ -1,8 +1,11 @@
 import unittest
 
-from evdev import InputEvent, ecodes
-
-from dbd_overlay.events import decode_event
+try:
+    from evdev import InputEvent, ecodes
+    from dbd_overlay.events import decode_event
+except ImportError:
+    InputEvent = None  # type: ignore[assignment]
+    ecodes = None  # type: ignore[assignment]
 
 
 def key_event(code, value):
@@ -13,6 +16,7 @@ def rel_event(code, value):
     return InputEvent(0, 0, ecodes.EV_REL, code, value)
 
 
+@unittest.skipIf(ecodes is None, "Linux evdev only")
 class KeyDecodeTests(unittest.TestCase):
     def test_wasd(self):
         self.assertEqual(decode_event(key_event(ecodes.KEY_W, 1)), ("key", "W", True))
@@ -35,7 +39,22 @@ class KeyDecodeTests(unittest.TestCase):
         self.assertEqual(decode_event(key_event(ecodes.KEY_W, 2)), ("key", "W", True))
 
     def test_unmapped_key_ignored(self):
-        self.assertIsNone(decode_event(key_event(ecodes.KEY_Q, 1)))
+        self.assertIsNone(decode_event(key_event(ecodes.KEY_TAB, 1)))
+        self.assertIsNone(decode_event(key_event(ecodes.KEY_CAPSLOCK, 1)))
+
+    def test_numpad_and_picker_keys_emit_only_on_keydown(self):
+        self.assertEqual(decode_event(key_event(ecodes.KEY_KP7, 1)), ("numpad", "KP7"))
+        self.assertIsNone(decode_event(key_event(ecodes.KEY_KP7, 2)))
+        self.assertIsNone(decode_event(key_event(ecodes.KEY_KP7, 0)))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_KPDOT, 1)), ("numpad", "KPDOT"))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_KPENTER, 1)), ("numpad", "KPENTER"))
+
+        self.assertEqual(decode_event(key_event(ecodes.KEY_Q, 1)), ("picker_key", "Q"))
+        self.assertIsNone(decode_event(key_event(ecodes.KEY_Q, 2)))
+        self.assertIsNone(decode_event(key_event(ecodes.KEY_Q, 0)))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_BACKSPACE, 1)), ("picker_key", "BACKSPACE"))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_ENTER, 1)), ("picker_key", "ENTER"))
+        self.assertEqual(decode_event(key_event(ecodes.KEY_ESC, 1)), ("picker_key", "ESC"))
 
     def test_hotkeys_ignore_autorepeat_and_decode_modifiers(self):
         self.assertEqual(decode_event(key_event(ecodes.KEY_F1, 1)), ("hotkey", "F1", True))
@@ -45,6 +64,7 @@ class KeyDecodeTests(unittest.TestCase):
         self.assertEqual(decode_event(key_event(ecodes.KEY_LEFTALT, 0)), ("mod", "ALT_L", False))
 
 
+@unittest.skipIf(ecodes is None, "Linux evdev only")
 class MouseDecodeTests(unittest.TestCase):
     def test_buttons(self):
         for code, name in (

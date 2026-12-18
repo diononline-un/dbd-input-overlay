@@ -1,3 +1,3 @@
-"""Dead by Daylight input overlay for KDE Wayland."""
+"""Entity Tracker desktop overlays for Dead by Daylight on Linux & Windows 10/11."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

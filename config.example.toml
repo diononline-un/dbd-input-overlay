@@ -58,6 +58,15 @@ record_mic = "default_input"
 record_auto_audio = false
 record_auto_start = "prelobby" # prelobby, loadscreen
 
+# Optional Entity Tracker Comp Clock Callout Map overlay (auto-OCR + Numpad blind grid + F5 picker)
+show_map = false
+map_anchor = "bottom-right"
+map_scale = 1.0
+map_margin = 16
+map_picker_key = "F5"
+map_auto_detect = true
+map_custom_variants = true
+
 # Optional device filters, matched against the evdev device name
 # keyboard_device = "Keychron"
 # mouse_device = "YJX"

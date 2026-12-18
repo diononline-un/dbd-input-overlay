@@ -66,6 +66,21 @@ class RecordLayout:
     badge_rect: Rect | None
 
 
+@dataclass(frozen=True)
+class MapCalloutLayout:
+    mode: str
+    scale: float
+    card_width: float
+    card_height: float
+    window_width: float
+    window_height: float
+    pill_rect: Rect | None
+    header_rect: Rect | None
+    floor_rects: tuple[Rect, ...]
+    picker_input_rect: Rect | None
+    picker_row_rects: tuple[Rect, ...]
+
+
 PAD = 10.0
 KEY = 20.0
 GAP = 4.0
@@ -104,6 +119,16 @@ REC_PILL_W = 96.0
 REC_PILL_H = 24.0
 REC_BADGE_GAP = 5.0
 REC_BADGE_W = 56.0
+
+MAP_IDLE_W = 196.0
+MAP_IDLE_H = 38.0
+MAP_SINGLE_W = 232.0
+MAP_SINGLE_H = 264.0
+MAP_DUAL_W = 388.0
+MAP_DUAL_H = 256.0
+MAP_PICKER_INPUT_H = 22.0
+MAP_PICKER_ROW_H = 16.0
+MAP_PICKER_ROW_GAP = 2.0
 
 
 def build_layout(
@@ -347,4 +372,96 @@ def build_record_layout(
         window_height=card_height + SHADOW * 2 * scale,
         pill_rect=pill_rect,
         badge_rect=badge_rect,
+    )
+
+
+def build_map_layout(
+    mode: str = "idle",
+    floor_count: int = 1,
+    picker_open: bool = False,
+    scale: float = 1.0,
+    picker_rows: int = 5,
+) -> MapCalloutLayout:
+    if mode == "hidden" and not picker_open:
+        card_w = 2.0
+        card_h = 2.0
+        return MapCalloutLayout(
+            mode="hidden",
+            scale=scale,
+            card_width=card_w * scale,
+            card_height=card_h * scale,
+            window_width=(card_w + SHADOW * 2) * scale,
+            window_height=(card_h + SHADOW * 2) * scale,
+            pill_rect=None,
+            header_rect=None,
+            floor_rects=(),
+            picker_input_rect=None,
+            picker_row_rects=(),
+        )
+
+    pill_rect: Rect | None = None
+    header_rect: Rect | None = None
+    floors: list[Rect] = []
+    picker_input_rect: Rect | None = None
+    picker_rects: list[Rect] = []
+
+    if mode != "active":
+        card_w = MAP_SINGLE_W if picker_open else MAP_IDLE_W
+        pill_rect = Rect(8.0, 7.0, card_w - 16.0, 24.0)
+        bottom = MAP_IDLE_H
+    else:
+        dual = int(floor_count) >= 2
+        card_w = MAP_DUAL_W if dual else MAP_SINGLE_W
+        header_rect = Rect(10.0, 8.0, card_w - 20.0, 32.0)
+        if dual:
+            floor_w = (card_w - 10.0 * 2 - 10.0) / 2.0
+            floor_h = 198.0
+            floors.append(Rect(10.0, 46.0, floor_w, floor_h))
+            floors.append(Rect(10.0 + floor_w + 10.0, 46.0, floor_w, floor_h))
+            bottom = MAP_DUAL_H
+        else:
+            floors.append(Rect(12.0, 46.0, card_w - 24.0, 206.0))
+            bottom = MAP_SINGLE_H
+
+    if picker_open:
+        rows = max(1, min(5, int(picker_rows)))
+        px = 10.0
+        pw = card_w - 20.0
+        py = bottom - 2.0
+        picker_input_rect = Rect(px, py, pw, MAP_PICKER_INPUT_H)
+        ry = py + MAP_PICKER_INPUT_H + 4.0
+        for _ in range(rows):
+            picker_rects.append(Rect(px, ry, pw, MAP_PICKER_ROW_H))
+            ry += MAP_PICKER_ROW_H + MAP_PICKER_ROW_GAP
+        card_h = ry + 6.0
+    else:
+        card_h = bottom
+
+    if scale != 1.0:
+        def scaled(rect: Rect) -> Rect:
+            return Rect(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale)
+
+        if pill_rect is not None:
+            pill_rect = scaled(pill_rect)
+        if header_rect is not None:
+            header_rect = scaled(header_rect)
+        floors = [scaled(r) for r in floors]
+        if picker_input_rect is not None:
+            picker_input_rect = scaled(picker_input_rect)
+        picker_rects = [scaled(r) for r in picker_rects]
+        card_w *= scale
+        card_h *= scale
+
+    return MapCalloutLayout(
+        mode=mode,
+        scale=scale,
+        card_width=card_w,
+        card_height=card_h,
+        window_width=card_w + SHADOW * 2 * scale,
+        window_height=card_h + SHADOW * 2 * scale,
+        pill_rect=pill_rect,
+        header_rect=header_rect,
+        floor_rects=tuple(floors),
+        picker_input_rect=picker_input_rect,
+        picker_row_rects=tuple(picker_rects),
     )

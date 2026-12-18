@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0 (2026-12-19) — Comp Clock Callout Maps (22 Realms · 59 Variants), Numpad Grid, Auto-OCR & Windows/Universal-Linux Release
+- **5th Overlay Element — Comp Clock Callout Maps (`--map`):** Vector `1–12` o'clock tactical schematics for all 22 Realms, 46 playable 1v4 Maps, and 59 Standard + Custom/Comp Variants up to Patch `10.3.0` (including dual-floor `LOWER | UPPER` / `SURFACE | DUNGEON` indoor maps, Main Building, Killer Shack window & pallet wall markers, and fixed Exit Gates), sharing the canonical `maps_callouts.json` (`v1.0`) schema with `entity-tracker.com/learn/maps`
+- **Zero-Focus-Steal Map Selection:** Automatic 3-shot bottom-left banner OCR burst (`+0.7 s / +1.8 s / +3.0 s` after loadscreen silence ends, works independently of video recording and resets to `Waiting` on lobby return), NumLock-independent **Numpad Blind-Grid** (`KP 7/9` Realm · `KP 4/6` Map · `KP 1/3` Variant · `KP 5` 180° Flip · `KP 0` Hide/Show · `KP 8` Re-Scan · `KP 2` Lobby), and `F5` Type-to-Filter fallback (`A–Z` + `1–5`)
+- **Settings Integration:** 5th draggable `Map` element (`--hub-learn` `#2ccfb8`) on the 16:9 display canvas plus dedicated `Callouts` tab with live map/variant preview & override controls
+- **Universal Linux & Windows 10/11 Multiplatform Support:** PEP 621 `pyproject.toml`, multi-distro `install.sh` (`pacman`/`apt`/`dnf`), multi-compositor Linux adapters (`niri`, KDE `KWin`, `Hyprland`, `Sway`, X11/XWayland fallback), and pure-Python Windows 10/11 backend (`UpdateLayeredWindow` sharing all 5 Cairo renderers, Win32 Raw Input `WM_INPUT`, WASAPI audio peak monitor, `Windows.Media.Ocr`, OBS-WebSocket v5 recording, and automated GitHub Releases `.exe` builds)
+- **Portfolio & Agent Readiness:** Added `AGENTS.md` / `CLAUDE.md`, GitHub Actions Linux + Windows CI (`ci.yml`), automated multi-platform GitHub Release pipeline (`release.yml`), and expanded test suite to **76 unit & headless Cairo tests**
+
 ## 2026-12-18 — Settings-GUI-Overhaul (Freies Drag-&-Drop-Canvas, Master-Scale, Scroll-Fix) & Pre-Lobby-Auto-Start
 - Einstellungs-GUI komplett aufgeräumt in 4 Tabs (`Layout & Größe`, `Recording`, `Input & Chase`, `Match-History`)
 - Interaktive 16:9-Bildschirmvorschau: alle vier Overlays frei per Drag-&-Drop in Echtzeit (60 FPS `set_margin`) verschiebbar oder per Klick/Magnet auf 9 Snap-Punkte (`Shift` für freies Ziehen ohne Magnet)

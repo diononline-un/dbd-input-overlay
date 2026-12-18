@@ -67,6 +67,15 @@ class Config:
     record_mic: str = DEFAULT_MIC_SOURCE
     record_auto_audio: bool = False
     record_auto_start: str = "prelobby"
+    show_map: bool = False
+    map_anchor: str = "bottom-right"
+    map_scale: float = 1.0
+    map_margin: int = 16
+    map_pos_x: float | None = None
+    map_pos_y: float | None = None
+    map_picker_key: str = "F5"
+    map_auto_detect: bool = True
+    map_custom_variants: bool = True
 
     def effective_scale(self, item_scale: float) -> float:
         return max(0.5, min(2.5, round(item_scale * self.master_scale, 3)))
@@ -196,6 +205,25 @@ def load_config(path: Path) -> Config:
     if "record_auto_start" in data:
         mode = str(data["record_auto_start"]).lower()
         cfg.record_auto_start = mode if mode in AUTO_START_MODES else "prelobby"
+    if "show_map" in data:
+        cfg.show_map = bool(data["show_map"])
+    if "map_anchor" in data:
+        map_anchor = str(data["map_anchor"])
+        cfg.map_anchor = map_anchor if map_anchor in ANCHORS else "bottom-right"
+    if "map_scale" in data:
+        cfg.map_scale = _clamp(float(data["map_scale"]), 0.6, 2.0)
+    if "map_margin" in data:
+        cfg.map_margin = max(0, int(data["map_margin"]))
+    if "map_pos_x" in data and "map_pos_y" in data:
+        cfg.map_pos_x = _clamp(float(data["map_pos_x"]), 0.0, 1.0)
+        cfg.map_pos_y = _clamp(float(data["map_pos_y"]), 0.0, 1.0)
+    if "map_picker_key" in data:
+        key = str(data["map_picker_key"]).upper()
+        cfg.map_picker_key = key if key in F_KEYS else "F5"
+    if "map_auto_detect" in data:
+        cfg.map_auto_detect = bool(data["map_auto_detect"])
+    if "map_custom_variants" in data:
+        cfg.map_custom_variants = bool(data["map_custom_variants"])
     return cfg
 
 
@@ -270,6 +298,20 @@ def save_config(path: Path, cfg: Config) -> None:
             f"record_mic = {json.dumps(cfg.record_mic)}",
             f"record_auto_audio = {str(cfg.record_auto_audio).lower()}",
             f"record_auto_start = {json.dumps(cfg.record_auto_start)}",
+            f"show_map = {str(cfg.show_map).lower()}",
+            f"map_anchor = {json.dumps(cfg.map_anchor)}",
+            f"map_scale = {cfg.map_scale:g}",
+            f"map_margin = {cfg.map_margin}",
+        ]
+    )
+    if cfg.map_pos_x is not None and cfg.map_pos_y is not None:
+        lines.append(f"map_pos_x = {cfg.map_pos_x:.4f}")
+        lines.append(f"map_pos_y = {cfg.map_pos_y:.4f}")
+    lines.extend(
+        [
+            f"map_picker_key = {json.dumps(cfg.map_picker_key)}",
+            f"map_auto_detect = {str(cfg.map_auto_detect).lower()}",
+            f"map_custom_variants = {str(cfg.map_custom_variants).lower()}",
         ]
     )
     temporary = path.with_name(path.name + ".tmp")

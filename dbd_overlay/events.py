@@ -54,6 +54,49 @@ BUTTON_ACTIONS = {
     ecodes.BTN_TASK: "M6",
 }
 
+NUMPAD_ACTIONS = {
+    ecodes.KEY_KP0: "KP0",
+    ecodes.KEY_KP1: "KP1",
+    ecodes.KEY_KP2: "KP2",
+    ecodes.KEY_KP3: "KP3",
+    ecodes.KEY_KP4: "KP4",
+    ecodes.KEY_KP5: "KP5",
+    ecodes.KEY_KP6: "KP6",
+    ecodes.KEY_KP7: "KP7",
+    ecodes.KEY_KP8: "KP8",
+    ecodes.KEY_KP9: "KP9",
+    ecodes.KEY_KPDOT: "KPDOT",
+    ecodes.KEY_KPENTER: "KPENTER",
+    ecodes.KEY_KPPLUS: "KPPLUS",
+    ecodes.KEY_KPMINUS: "KPMINUS",
+}
+
+PICKER_KEY_ACTIONS = {
+    ecodes.KEY_B: "B",
+    ecodes.KEY_C: "C",
+    ecodes.KEY_G: "G",
+    ecodes.KEY_H: "H",
+    ecodes.KEY_I: "I",
+    ecodes.KEY_J: "J",
+    ecodes.KEY_K: "K",
+    ecodes.KEY_L: "L",
+    ecodes.KEY_M: "M",
+    ecodes.KEY_N: "N",
+    ecodes.KEY_O: "O",
+    ecodes.KEY_P: "P",
+    ecodes.KEY_Q: "Q",
+    ecodes.KEY_R: "R",
+    ecodes.KEY_T: "T",
+    ecodes.KEY_U: "U",
+    ecodes.KEY_V: "V",
+    ecodes.KEY_X: "X",
+    ecodes.KEY_Y: "Y",
+    ecodes.KEY_Z: "Z",
+    ecodes.KEY_BACKSPACE: "BACKSPACE",
+    ecodes.KEY_ENTER: "ENTER",
+    ecodes.KEY_ESC: "ESC",
+}
+
 
 def decode_event(event) -> tuple | None:
     """Translate one evdev event into a small renderer-independent action."""
@@ -72,6 +115,12 @@ def decode_event(event) -> tuple | None:
         name = BUTTON_ACTIONS.get(event.code)
         if name is not None:
             return ("button", name, event.value != 0)
+        numpad = NUMPAD_ACTIONS.get(event.code)
+        if numpad is not None:
+            return ("numpad", numpad) if event.value == 1 else None
+        picker = PICKER_KEY_ACTIONS.get(event.code)
+        if picker is not None:
+            return ("picker_key", picker) if event.value == 1 else None
         return None
 
     if event.type == ecodes.EV_REL:

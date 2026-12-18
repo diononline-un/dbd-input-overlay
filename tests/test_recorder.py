@@ -181,6 +181,39 @@ class RecorderTests(unittest.TestCase):
         self.assertLessEqual(rms_dbfs_s16le(silence), -90.0)
         self.assertAlmostEqual(rms_dbfs_s16le(loud), -6.02, places=1)
 
+    def test_trial_spawn_and_lobby_return_phases_fire_even_without_recording(self):
+        eng = AutoRecordEngine()
+
+        # 3.0s menu audio
+        for _ in range(12):
+            eng.step(-38.0, 0.25, recording=False)
+            self.assertIsNone(eng.pop_phase())
+
+        # 25.0s silent loading screen: passed_loadscreen becomes True at 6.0s,
+        # but "trial_spawn" MUST NOT fire while screen is still black!
+        for _ in range(100):
+            eng.step(-96.0, 0.25, recording=False)
+            self.assertIsNone(eng.pop_phase())
+        self.assertTrue(eng.passed_loadscreen)
+
+        # First active audio tick after loadscreen = camera pan with map banner!
+        eng.step(-30.0, 0.25, recording=False)
+        self.assertEqual(eng.pop_phase(), "trial_spawn")
+
+        # Subsequent active trial audio ticks do not re-emit trial_spawn
+        for _ in range(60):  # 15s trial audio (>= 10s arms lobby_return)
+            eng.step(-28.0, 0.25, recording=False)
+            self.assertIsNone(eng.pop_phase())
+
+        # 2.5s post-trial unload silence emits "lobby_return" even with recording=False!
+        phases = []
+        for _ in range(11):
+            eng.step(-96.0, 0.25, recording=False)
+            ph = eng.pop_phase()
+            if ph is not None:
+                phases.append(ph)
+        self.assertEqual(phases, ["lobby_return"])
+
 
 if __name__ == "__main__":
     unittest.main()

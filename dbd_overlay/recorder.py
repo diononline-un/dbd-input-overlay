@@ -36,6 +36,7 @@ MIN_MENU_AUDIO_SEC = 2.5
 PRELOBBY_START_SEC = 1.25
 LOADSCREEN_START_SEC = 6.0
 TRIAL_ARM_STOP_SEC = 20.0
+TRIAL_LOBBY_RETURN_ARM_SEC = 10.0
 MANUAL_MIDMATCH_ARM_SEC = 60.0
 UNLOAD_STOP_SEC = 2.5
 GAME_EXIT_STOP_SEC = 3.0
@@ -83,25 +84,14 @@ def rms_dbfs_s16le(pcm_bytes: bytes) -> float:
 
 
 def is_dbd_focused() -> bool:
-    """Check if Dead by Daylight is focused on niri or KWin (fallback True if unknown)."""
-    if shutil.which("niri") and os.environ.get("NIRI_SOCKET"):
-        try:
-            res = subprocess.run(
-                ["niri", "msg", "-j", "focused-window"],
-                capture_output=True,
-                text=True,
-                timeout=0.4,
-            )
-            if res.returncode == 0 and res.stdout.strip():
-                win = json.loads(res.stdout)
-                if not win:
-                    return False
-                app_id = str(win.get("app_id") or "").lower()
-                title = str(win.get("title") or "").lower()
-                return "381210" in app_id or "deadbydaylight" in title or "dead by daylight" in title
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            return True
-    return True
+    """Check if Dead by Daylight is focused on the active platform (fallback True)."""
+    if sys.platform == "win32":
+        from .platform_windows import is_dbd_focused as _win_focused
+
+        return _win_focused()
+    from .platform_linux import is_dbd_focused as _linux_focused
+
+    return _linux_focused()
 
 
 @dataclass(frozen=True)
@@ -253,8 +243,15 @@ class AutoRecordEngine:
         self.trial_audio_sec: float = 0.0
         self.loud_match_sec: float = 0.0
         self.stop_armed: bool = False
+        self.in_trial: bool = False
+        self.pending_phase: str | None = None
         self.missing_game_sec: float = 0.0
         self.manual_stop_cooldown: bool = False
+
+    def pop_phase(self) -> str | None:
+        phase = self.pending_phase
+        self.pending_phase = None
+        return phase
 
     def on_manual_toggle(self, started: bool) -> None:
         self.silence_sec = 0.0
@@ -262,6 +259,7 @@ class AutoRecordEngine:
         self.trial_audio_sec = 0.0
         self.loud_match_sec = 0.0
         self.stop_armed = False
+        self.in_trial = False
         self.missing_game_sec = 0.0
         self.manual_stop_cooldown = not started
 
@@ -272,6 +270,7 @@ class AutoRecordEngine:
         self.trial_audio_sec = 0.0
         self.loud_match_sec = 0.0
         self.stop_armed = False
+        self.in_trial = False
         self.missing_game_sec = 0.0
         self.manual_stop_cooldown = False
 
@@ -287,11 +286,16 @@ class AutoRecordEngine:
     ) -> str | None:
         if not dbd_running:
             self.silence_sec = 0.0
-            if recording and (self.passed_loadscreen or self.stop_armed):
+            if self.passed_loadscreen or self.stop_armed or self.in_trial:
                 self.missing_game_sec += dt
                 if self.missing_game_sec >= GAME_EXIT_STOP_SEC:
+                    had_trial = self.in_trial or self.passed_loadscreen or self.stop_armed
+                    was_rec = recording and (self.passed_loadscreen or self.stop_armed)
                     self._reset_after_stop()
-                    return "stop"
+                    if had_trial:
+                        self.pending_phase = "lobby_return"
+                    if was_rec:
+                        return "stop"
             return None
 
         self.missing_game_sec = 0.0
@@ -300,15 +304,18 @@ class AutoRecordEngine:
             self.seen_game_audio_sec += dt
             self.silence_sec = 0.0
             self.manual_stop_cooldown = False
-            if recording:
-                if self.passed_loadscreen:
-                    self.trial_audio_sec += dt
-                    if self.trial_audio_sec >= TRIAL_ARM_STOP_SEC:
-                        self.stop_armed = True
-                if dbfs > -33.0:
-                    self.loud_match_sec += dt
-                    if self.loud_match_sec >= MANUAL_MIDMATCH_ARM_SEC:
-                        self.stop_armed = True
+            if self.passed_loadscreen:
+                was_zero = self.trial_audio_sec == 0.0
+                self.trial_audio_sec += dt
+                if was_zero:
+                    self.in_trial = True
+                    self.pending_phase = "trial_spawn"
+                if recording and self.trial_audio_sec >= TRIAL_ARM_STOP_SEC:
+                    self.stop_armed = True
+            if recording and dbfs > -33.0:
+                self.loud_match_sec += dt
+                if self.loud_match_sec >= MANUAL_MIDMATCH_ARM_SEC:
+                    self.stop_armed = True
             return None
 
         if dbfs < SILENCE_DB:
@@ -318,16 +325,29 @@ class AutoRecordEngine:
 
             if recording and self.stop_armed and self.silence_sec >= UNLOAD_STOP_SEC:
                 self._reset_after_stop()
+                self.pending_phase = "lobby_return"
                 return "stop"
+
+            if (
+                not recording
+                and self.in_trial
+                and self.trial_audio_sec >= TRIAL_LOBBY_RETURN_ARM_SEC
+                and self.silence_sec >= UNLOAD_STOP_SEC
+            ):
+                self._reset_after_stop()
+                self.pending_phase = "lobby_return"
+                return None
 
             if self.seen_game_audio_sec >= MIN_MENU_AUDIO_SEC and not self.manual_stop_cooldown:
                 if not self.passed_loadscreen and self.silence_sec >= LOADSCREEN_START_SEC:
                     self.passed_loadscreen = True
                     self.trial_audio_sec = 0.0
+                    self.in_trial = False
                     if not recording:
                         return "start"
                 elif (
-                    start_mode == "prelobby"
+                    not self.passed_loadscreen
+                    and start_mode == "prelobby"
                     and not recording
                     and self.silence_sec >= PRELOBBY_START_SEC
                 ):
@@ -512,12 +532,16 @@ class AudioAutoMonitor:
         self,
         is_recording: Callable[[], bool] | None = None,
         on_trigger: Callable[[str], None] | None = None,
+        on_phase: Callable[[str], None] | None = None,
+        record_enabled: Callable[[], bool] | None = None,
         state_dir: Path | None = None,
         start_mode: str = "prelobby",
     ) -> None:
         self.state_dir = state_dir or default_state_dir()
         self._is_recording = is_recording or (lambda: False)
         self._on_trigger = on_trigger
+        self._on_phase = on_phase
+        self._record_enabled = record_enabled
         self._start_mode = start_mode if start_mode in AUTO_START_MODES else "prelobby"
         self.engine = AutoRecordEngine()
         self._stop = threading.Event()
@@ -686,7 +710,12 @@ class AudioAutoMonitor:
                             dbd_running=False,
                             start_mode=self._start_mode,
                         )
-                    if action == "stop" and self._on_trigger is not None:
+                        phase = self.engine.pop_phase()
+                    if phase is not None and self._on_phase is not None:
+                        self._log_event(f"phase_{phase}", -96.0, 0.0)
+                        self._on_phase(phase)
+                    rec_active = self._record_enabled() if self._record_enabled is not None else True
+                    if action == "stop" and self._on_trigger is not None and rec_active:
                         self._set_hint("AUTO STOP", 8.0)
                         self._log_event("auto_stop_game_exit", -96.0, 0.0)
                         self._on_trigger("stop")
@@ -746,13 +775,19 @@ class AudioAutoMonitor:
                         ignore_silence=ignore_silence,
                         start_mode=mode_now,
                     )
+                    phase = self.engine.pop_phase()
                     sil_after = self.engine.silence_sec
 
-                if action == "start" and self._on_trigger is not None:
+                if phase is not None and self._on_phase is not None:
+                    self._log_event(f"phase_{phase}", max_db, sil_before)
+                    self._on_phase(phase)
+
+                rec_active = self._record_enabled() if self._record_enabled is not None else True
+                if action == "start" and self._on_trigger is not None and rec_active:
                     self._set_hint("AUTO REC", 8.0)
                     self._log_event(f"auto_start_{mode_now}", max_db, sil_after)
                     self._on_trigger("start")
-                elif action == "stop" and self._on_trigger is not None:
+                elif action == "stop" and self._on_trigger is not None and rec_active:
                     self._set_hint("AUTO SAVE", 8.0)
                     self._log_event("auto_stop_leave_lobby", max_db, sil_before + 0.25)
                     self._on_trigger("stop")

@@ -1,23 +1,49 @@
 from __future__ import annotations
 
 import math
+import sys
 
 import cairo
-import gi
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Pango", "1.0")
-gi.require_version("PangoCairo", "1.0")
+Pango = None
+PangoCairo = None
+try:
+    import gi
 
-from gi.repository import Pango, PangoCairo  # noqa: E402
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango as _Pango
+    from gi.repository import PangoCairo as _PangoCairo
 
-from .chase import ChaseSnapshot, format_duration  # noqa: E402
-from .colors import RGBA, mix_rgba, parse_hex_color  # noqa: E402
-from .config import Config  # noqa: E402
-from .history import HistoryCell, HistorySnapshot  # noqa: E402
-from .layout import ChaseLayout, HistoryLayout, Layout, RecordLayout, Rect, SHADOW  # noqa: E402
-from .recorder import RecordSnapshot, format_clock  # noqa: E402
-from .state import OverlayState  # noqa: E402
+    Pango = _Pango
+    PangoCairo = _PangoCairo
+except (ImportError, ValueError):
+    pass
+
+from .chase import ChaseSnapshot, format_duration
+from .colors import RGBA, mix_rgba, parse_hex_color
+from .config import Config
+from .history import HistoryCell, HistorySnapshot
+from .layout import (
+    ChaseLayout,
+    HistoryLayout,
+    Layout,
+    MapCalloutLayout,
+    RecordLayout,
+    Rect,
+    SHADOW,
+)
+from .map_callout import (
+    CalloutDef,
+    MapCalloutSnapshot,
+    MapFloorDef,
+    StructureDef,
+    format_callout_pin_text,
+)
+from .recorder import RecordSnapshot, format_clock
+from .state import OverlayState
+
+FORCE_CAIRO_TEXT_FALLBACK = False
 
 KEY_TEXT_SIZE = 9.6
 WORD_TEXT_SIZE = 7.2
@@ -85,6 +111,123 @@ def _draw_glass_panel(cr: cairo.Context, w: float, h: float, alpha: float) -> No
     cr.set_source_rgba(0.969, 0.969, 0.976, 0.12)
     cr.set_line_width(1.0)
     cr.stroke()
+
+
+def _measure_layout_text(
+    cr: cairo.Context,
+    text: str,
+    size: float,
+    *,
+    font_family: str = "Sans",
+    bold: bool = True,
+    tabular: bool = False,
+) -> tuple[float, float]:
+    if PangoCairo is not None and Pango is not None and not FORCE_CAIRO_TEXT_FALLBACK:
+        layout = PangoCairo.create_layout(cr)
+        desc = Pango.FontDescription()
+        desc.set_family(font_family or "Sans")
+        desc.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
+        desc.set_absolute_size(size * Pango.SCALE)
+        layout.set_font_description(desc)
+        if tabular:
+            attrs = Pango.AttrList()
+            attrs.insert(Pango.attr_font_features_new("tnum=1"))
+            layout.set_attributes(attrs)
+        layout.set_text(text, -1)
+        w, h = layout.get_pixel_size()
+        return float(w), float(h)
+
+    weight = cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL
+    family = "Consolas" if (tabular and sys.platform == "win32") else (font_family or "Sans")
+    cr.select_font_face(family, cairo.FONT_SLANT_NORMAL, weight)
+    cr.set_font_size(size * 1.18)
+    _xb, _yb, tw, th, xadv, _yadv = cr.text_extents(text)
+    return float(max(tw, xadv)), float(max(th, size))
+
+
+def _draw_layout_text(
+    cr: cairo.Context,
+    text: str,
+    x: float,
+    center_y: float,
+    size: float,
+    color: RGBA,
+    *,
+    font_family: str = "Sans",
+    bold: bool = True,
+    tabular: bool = False,
+    align: str = "center",
+    drop_shadow: bool = False,
+    max_width: float | None = None,
+) -> int:
+    if not text:
+        return 0
+
+    shown = text
+    if max_width is not None and max_width > 12.0:
+        w0, _ = _measure_layout_text(
+            cr, shown, size, font_family=font_family, bold=bold, tabular=tabular
+        )
+        if w0 > max_width and len(shown) > 3:
+            while len(shown) > 2:
+                shown = shown[:-1].rstrip()
+                cand = f"{shown}…"
+                wc, _ = _measure_layout_text(
+                    cr, cand, size, font_family=font_family, bold=bold, tabular=tabular
+                )
+                if wc <= max_width:
+                    shown = cand
+                    break
+
+    if PangoCairo is not None and Pango is not None and not FORCE_CAIRO_TEXT_FALLBACK:
+        layout = PangoCairo.create_layout(cr)
+        description = Pango.FontDescription()
+        description.set_family(font_family or "Sans")
+        description.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
+        description.set_absolute_size(size * Pango.SCALE)
+        layout.set_font_description(description)
+        if tabular:
+            attrs = Pango.AttrList()
+            attrs.insert(Pango.attr_font_features_new("tnum=1"))
+            layout.set_attributes(attrs)
+        layout.set_text(shown, -1)
+        width, height = layout.get_pixel_size()
+        if align == "left":
+            draw_x = x
+        elif align == "right":
+            draw_x = x - width
+        else:
+            draw_x = x - width / 2.0
+        draw_y = center_y - height / 2.0
+        if drop_shadow:
+            cr.move_to(draw_x, draw_y + 0.9)
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.7)
+            PangoCairo.show_layout(cr, layout)
+        cr.move_to(draw_x, draw_y)
+        cr.set_source_rgba(*color)
+        PangoCairo.show_layout(cr, layout)
+        return int(width)
+
+    weight = cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL
+    family = "Consolas" if (tabular and sys.platform == "win32") else (font_family or "Sans")
+    cr.select_font_face(family, cairo.FONT_SLANT_NORMAL, weight)
+    cr.set_font_size(size * 1.18)
+    xb, yb, tw, th, xadv, _yadv = cr.text_extents(shown)
+    if align == "left":
+        tx = x - xb
+    elif align == "right":
+        tx = x - (xb + tw)
+    else:
+        tx = x - (xb + tw / 2.0)
+    ty = center_y - (yb + th / 2.0)
+    if drop_shadow:
+        cr.move_to(tx, ty + 0.9)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.7)
+        cr.show_text(shown)
+    cr.move_to(tx, ty)
+    cr.set_source_rgba(*color)
+    cr.show_text(shown)
+    return int(round(max(tw, xadv)))
 
 
 class OverlayRenderer:
@@ -298,17 +441,16 @@ class OverlayRenderer:
         size: float,
         color: tuple[float, float, float, float],
     ) -> None:
-        layout = PangoCairo.create_layout(cr)
-        description = Pango.FontDescription()
-        description.set_family(self.config.font)
-        description.set_weight(Pango.Weight.BOLD)
-        description.set_absolute_size(size * Pango.SCALE)
-        layout.set_font_description(description)
-        layout.set_text(text, -1)
-        width, height = layout.get_pixel_size()
-        cr.move_to(center_x - width / 2, center_y - height / 2)
-        cr.set_source_rgba(*color)
-        PangoCairo.show_layout(cr, layout)
+        _draw_layout_text(
+            cr,
+            text,
+            center_x,
+            center_y,
+            size,
+            color,
+            font_family=self.config.font,
+            bold=True,
+        )
 
 
 def _draw_role_mark(cr: cairo.Context, role: str, cx: float, cy: float, size: float, color: RGBA) -> None:
@@ -475,22 +617,18 @@ class HistoryRenderer:
         *,
         bold: bool,
     ) -> int:
-        layout = PangoCairo.create_layout(cr)
-        description = Pango.FontDescription()
-        description.set_family(self.config.font)
-        description.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
-        description.set_absolute_size(size * Pango.SCALE)
-        layout.set_font_description(description)
-        layout.set_text(text, -1)
-        width, height = layout.get_pixel_size()
-        if self.config.panel_alpha <= 0.05:
-            cr.move_to(left_x, center_y - height / 2 + 0.9)
-            cr.set_source_rgba(0, 0, 0, 0.7)
-            PangoCairo.show_layout(cr, layout)
-        cr.move_to(left_x, center_y - height / 2)
-        cr.set_source_rgba(*color)
-        PangoCairo.show_layout(cr, layout)
-        return width
+        return _draw_layout_text(
+            cr,
+            text,
+            left_x,
+            center_y,
+            size,
+            color,
+            font_family=self.config.font,
+            bold=bold,
+            align="left",
+            drop_shadow=self.config.panel_alpha <= 0.05,
+        )
 
 
 class ChaseRenderer:
@@ -643,21 +781,18 @@ class ChaseRenderer:
         bold: bool,
         tabular: bool = False,
     ) -> None:
-        layout = PangoCairo.create_layout(cr)
-        description = Pango.FontDescription()
-        description.set_family(self.config.font)
-        description.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
-        description.set_absolute_size(size * Pango.SCALE)
-        layout.set_font_description(description)
-        if tabular:
-            attrs = Pango.AttrList()
-            attrs.insert(Pango.attr_font_features_new("tnum=1"))
-            layout.set_attributes(attrs)
-        layout.set_text(text, -1)
-        width, height = layout.get_pixel_size()
-        cr.move_to(center_x - width / 2, center_y - height / 2)
-        cr.set_source_rgba(*color)
-        PangoCairo.show_layout(cr, layout)
+        _draw_layout_text(
+            cr,
+            text,
+            center_x,
+            center_y,
+            size,
+            color,
+            font_family=self.config.font,
+            bold=bold,
+            tabular=tabular,
+        )
+
 
 
 class RecordRenderer:
@@ -841,18 +976,742 @@ class RecordRenderer:
         bold: bool,
         tabular: bool = False,
     ) -> None:
-        layout = PangoCairo.create_layout(cr)
-        description = Pango.FontDescription()
-        description.set_family(self.config.font)
-        description.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.MEDIUM)
-        description.set_absolute_size(size * Pango.SCALE)
-        layout.set_font_description(description)
-        if tabular:
-            attrs = Pango.AttrList()
-            attrs.insert(Pango.attr_font_features_new("tnum=1"))
-            layout.set_attributes(attrs)
-        layout.set_text(text, -1)
-        width, height = layout.get_pixel_size()
-        cr.move_to(center_x - width / 2, center_y - height / 2)
-        cr.set_source_rgba(*color)
-        PangoCairo.show_layout(cr, layout)
+        _draw_layout_text(
+            cr,
+            text,
+            center_x,
+            center_y,
+            size,
+            color,
+            font_family=self.config.font,
+            bold=bold,
+            tabular=tabular,
+        )
+
+
+# Entity Tracker DESIGN.md v1.4 semantic tokens (RGB 0..1)
+_ET_BG = (0.035, 0.035, 0.043)          # --bg #09090b
+_ET_PANEL = (0.067, 0.067, 0.078)       # --panel #111114
+_ET_PANEL_2 = (0.094, 0.094, 0.110)     # --panel-2 #18181c
+_ET_PANEL_HI = (0.137, 0.137, 0.157)    # --panel-hi #232328
+_ET_BORDER = (0.149, 0.149, 0.173)      # --border #26262c
+_ET_BORDER_STR = (0.400, 0.400, 0.439)  # --border-strong #666670
+_ET_BLOOD = (1.000, 0.200, 0.294)       # --blood #ff334b
+_ET_SURVIVOR = (0.498, 0.698, 1.000)    # --survivor #7fb2ff
+_ET_LEARN = (0.173, 0.812, 0.722)       # --hub-learn #2ccfb8
+_ET_GOOD = (0.310, 0.816, 0.541)        # --good #4fd08a
+_ET_AMBER = (0.941, 0.698, 0.263)       # --corrected #f0b243
+_ET_BRIGHT = (0.969, 0.969, 0.976)      # --text-bright #f7f7f9
+_ET_TEXT = (0.871, 0.871, 0.890)        # --text #dedee3
+_ET_DIM = (0.616, 0.616, 0.663)         # --text-dim #9d9da9
+_ET_ON_SIGNAL = (0.043, 0.043, 0.051)   # --on-signal #0b0b0d
+
+
+def _draw_diamond(cr: cairo.Context, cx: float, cy: float, r: float, color: RGBA) -> None:
+    cr.new_path()
+    cr.move_to(cx, cy - r)
+    cr.line_to(cx + r, cy)
+    cr.line_to(cx, cy + r)
+    cr.line_to(cx - r, cy)
+    cr.close_path()
+    cr.set_source_rgba(*color)
+    cr.fill()
+
+
+def _role_rgb(role: str) -> tuple[float, float, float]:
+    if role == "main":
+        return _ET_BLOOD
+    if role == "shack":
+        return _ET_SURVIVOR
+    if role == "gate":
+        return _ET_GOOD
+    if role == "stairs":
+        return _ET_AMBER
+    return _ET_BRIGHT
+
+
+class MapCalloutRenderer:
+    """Renders Entity Tracker Comp Clock Callout Maps (idle pill, 1-floor, 2-floor, picker)."""
+
+    def __init__(
+        self,
+        snapshot: MapCalloutSnapshot,
+        config: Config,
+        layout: MapCalloutLayout,
+        scale: float,
+    ) -> None:
+        self.snapshot = snapshot
+        self.config = config
+        self.layout = layout
+        self.scale = scale
+
+    def draw(self, area, cr: cairo.Context, width: int, height: int) -> None:
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+
+        snap = self.snapshot
+        if snap.mode == "hidden" and not snap.picker_open:
+            return
+
+        cr.save()
+        cr.scale(self.scale, self.scale)
+        cr.translate(SHADOW, SHADOW)
+
+        card_alpha = max(0.72, self.config.panel_alpha) if snap.mode == "active" else self.config.panel_alpha
+        _draw_glass_panel(cr, self.layout.card_width, self.layout.card_height, card_alpha)
+
+        if snap.mode != "active":
+            if self.layout.pill_rect is not None:
+                self._draw_idle_pill(cr, self.layout.pill_rect)
+        else:
+            if self.layout.header_rect is not None:
+                self._draw_header(cr, self.layout.header_rect)
+            dual = len(self.layout.floor_rects) >= 2
+            for idx, (floor, rect) in enumerate(zip(snap.floors, self.layout.floor_rects)):
+                self._draw_floor_dial(cr, floor, rect, show_floor_tag=dual or idx > 0)
+
+        if snap.picker_open and self.layout.picker_input_rect is not None:
+            self._draw_picker(cr)
+
+        cr.restore()
+
+    def _draw_idle_pill(self, cr: cairo.Context, rect: Rect) -> None:
+        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 8.0)
+        cr.set_source_rgba(*_ET_PANEL_2, 0.88)
+        cr.fill_preserve()
+        cr.set_source_rgba(*_ET_BORDER_STR, 0.62)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        _draw_diamond(cr, rect.x + 11.0, rect.y + rect.h / 2.0, 3.6, (*_ET_BLOOD, 0.98))
+        label = f"CALLOUTS · Waiting · {self.config.map_picker_key}"
+        _draw_layout_text(
+            cr,
+            label,
+            rect.x + 20.0,
+            rect.y + rect.h / 2.0 + 0.2,
+            8.1,
+            (*_ET_DIM, 0.95),
+            font_family=self.config.font,
+            bold=True,
+            tabular=True,
+            align="left",
+            max_width=rect.w - 26.0,
+        )
+
+    def _draw_badge_chip(
+        self,
+        cr: cairo.Context,
+        right_x: float,
+        center_y: float,
+        text: str,
+        fill: RGBA,
+        border: RGBA,
+        fg: RGBA,
+    ) -> float:
+        tw, _ = _measure_layout_text(
+            cr, text, 6.8, font_family=self.config.font, bold=True, tabular=True
+        )
+        bw = tw + 10.0
+        bh = 14.5
+        bx = right_x - bw
+        by = center_y - bh / 2.0
+        _rounded_rect(cr, bx, by, bw, bh, 5.0)
+        cr.set_source_rgba(*fill)
+        cr.fill_preserve()
+        cr.set_source_rgba(*border)
+        cr.set_line_width(0.85)
+        cr.stroke()
+        _draw_layout_text(
+            cr,
+            text,
+            bx + bw / 2.0,
+            center_y + 0.1,
+            6.8,
+            fg,
+            font_family=self.config.font,
+            bold=True,
+            tabular=True,
+        )
+        return bx - 4.0
+
+    def _draw_header(self, cr: cairo.Context, rect: Rect) -> None:
+        snap = self.snapshot
+        variant = snap.variant
+        map_def = snap.map_def
+        realm = snap.realm
+        if variant is None or map_def is None or realm is None:
+            return
+
+        top_cy = rect.y + 8.5
+        sub_cy = rect.y + 23.5
+
+        right_cursor = rect.x + rect.w
+        if snap.flipped_180:
+            right_cursor = self._draw_badge_chip(
+                cr,
+                right_cursor,
+                top_cy,
+                "180°",
+                (*_ET_BLOOD, 0.24),
+                (*_ET_BLOOD, 0.92),
+                (*_ET_BRIGHT, 0.98),
+            )
+        if snap.realm_only:
+            right_cursor = self._draw_badge_chip(
+                cr,
+                right_cursor,
+                top_cy,
+                "REALM · KP4/6",
+                (*_ET_PANEL_2, 0.92),
+                (*_ET_AMBER, 0.85),
+                (*_ET_AMBER, 0.98),
+            )
+        elif snap.variant_total > 1:
+            right_cursor = self._draw_badge_chip(
+                cr,
+                right_cursor,
+                top_cy,
+                f"VAR {variant.label} · KP3",
+                (*_ET_PANEL_2, 0.92),
+                (*_ET_BORDER_STR, 0.72),
+                (*_ET_TEXT, 0.95),
+            )
+
+        _draw_diamond(cr, rect.x + 4.5, top_cy, 3.8, (*_ET_BLOOD, 1.0))
+        title_text = variant.title or map_def.name
+        max_title_w = max(40.0, right_cursor - (rect.x + 13.0))
+        _draw_layout_text(
+            cr,
+            title_text,
+            rect.x + 12.5,
+            top_cy + 0.1,
+            9.6,
+            (*_ET_BRIGHT, 0.98),
+            font_family=self.config.font,
+            bold=True,
+            align="left",
+            max_width=max_title_w,
+        )
+
+        # Brand micro-watermark on right of subtitle row, Realm + Orientation on left
+        wm_w = _draw_layout_text(
+            cr,
+            "ET",
+            rect.x + rect.w,
+            sub_cy,
+            6.5,
+            (*_ET_DIM, 0.50),
+            font_family=self.config.font,
+            bold=True,
+            align="right",
+        )
+        sub_parts = [realm.short_name]
+        if snap.orientation:
+            sub_parts.append(snap.orientation)
+        sub_text = " · ".join(sub_parts)
+        _draw_layout_text(
+            cr,
+            sub_text,
+            rect.x + 12.5,
+            sub_cy,
+            7.2,
+            (*_ET_DIM, 0.92),
+            font_family=self.config.font,
+            bold=False,
+            tabular=True,
+            align="left",
+            max_width=max(40.0, rect.w - 18.0 - wm_w),
+        )
+
+        # Subtle header divider
+        cr.set_source_rgba(*_ET_BORDER, 0.85)
+        cr.set_line_width(0.8)
+        cr.move_to(rect.x, rect.y + rect.h - 0.5)
+        cr.line_to(rect.x + rect.w, rect.y + rect.h - 0.5)
+        cr.stroke()
+
+    def _draw_floor_dial(
+        self,
+        cr: cairo.Context,
+        floor: MapFloorDef,
+        box: Rect,
+        *,
+        show_floor_tag: bool,
+    ) -> None:
+        snap = self.snapshot
+        aspect_w, aspect_h = snap.variant.aspect if snap.variant else (1.0, 1.0)
+
+        ring_pad = 13.5
+        avail_w = max(40.0, box.w - ring_pad * 2.0)
+        avail_h = max(40.0, box.h - ring_pad * 2.0)
+        ratio = aspect_w / max(0.1, aspect_h)
+        if avail_w / avail_h > ratio:
+            arena_h = avail_h
+            arena_w = arena_h * ratio
+        else:
+            arena_w = avail_w
+            arena_h = arena_w / ratio
+
+        arena_x = box.x + (box.w - arena_w) / 2.0
+        arena_y = box.y + (box.h - arena_h) / 2.0
+        cx = arena_x + arena_w / 2.0
+        cy = arena_y + arena_h / 2.0
+
+        # 1. Clock dial ring around the map arena (12 fixed at top in --blood!)
+        rx_ring = arena_w / 2.0 + 7.2
+        ry_ring = arena_h / 2.0 + 7.2
+        for hour in range(1, 13):
+            theta = math.radians((hour % 12) * 30.0)
+            dx = math.sin(theta)
+            dy = -math.cos(theta)
+            t = min(
+                rx_ring / max(1e-5, abs(dx)),
+                ry_ring / max(1e-5, abs(dy)),
+            )
+            hx = cx + dx * t
+            hy = cy + dy * t
+            if hour == 12:
+                _rounded_rect(cr, hx - 8.5, hy - 5.5, 17.0, 11.0, 4.0)
+                cr.set_source_rgba(*_ET_BLOOD, 0.22)
+                cr.fill_preserve()
+                cr.set_source_rgba(*_ET_BLOOD, 0.85)
+                cr.set_line_width(0.8)
+                cr.stroke()
+                _draw_layout_text(
+                    cr,
+                    "12",
+                    hx,
+                    hy + 0.1,
+                    7.5,
+                    (*_ET_BLOOD, 1.0),
+                    font_family=self.config.font,
+                    bold=True,
+                    tabular=True,
+                )
+            else:
+                _draw_layout_text(
+                    cr,
+                    str(hour),
+                    hx,
+                    hy + 0.1,
+                    6.8,
+                    (*_ET_DIM, 0.88),
+                    font_family=self.config.font,
+                    bold=hour in (3, 6, 9),
+                    tabular=True,
+                )
+
+        # 2. Floor outline polygon (--bg 0.78 alpha + --border-strong 1.1px stroke)
+        if len(floor.outline) >= 3:
+            cr.new_path()
+            for idx, (ox, oy) in enumerate(floor.outline):
+                px = arena_x + ox * arena_w
+                py = arena_y + oy * arena_h
+                if idx == 0:
+                    cr.move_to(px, py)
+                else:
+                    cr.line_to(px, py)
+            cr.close_path()
+            cr.set_source_rgba(*_ET_BG, 0.78)
+            cr.fill_preserve()
+
+            # Subtle internal clock crosshair clipped to floor outline
+            cr.save()
+            cr.clip_preserve()
+            cr.set_source_rgba(*_ET_BORDER, 0.55)
+            cr.set_line_width(0.7)
+            cr.move_to(cx, arena_y)
+            cr.line_to(cx, arena_y + arena_h)
+            cr.move_to(arena_x, cy)
+            cr.line_to(arena_x + arena_w, cy)
+            cr.stroke()
+            cr.restore()
+
+            cr.set_source_rgba(*_ET_BORDER_STR, 0.88)
+            cr.set_line_width(1.15)
+            cr.stroke()
+
+        if show_floor_tag and floor.label:
+            tw, _ = _measure_layout_text(
+                cr, floor.label, 6.4, font_family=self.config.font, bold=True
+            )
+            tag_w = tw + 8.0
+            tag_x = box.x + 2.0
+            tag_y = box.y + 1.0
+            _rounded_rect(cr, tag_x, tag_y, tag_w, 12.0, 4.0)
+            cr.set_source_rgba(*_ET_PANEL_2, 0.92)
+            cr.fill_preserve()
+            cr.set_source_rgba(*_ET_LEARN, 0.75)
+            cr.set_line_width(0.8)
+            cr.stroke()
+            _draw_layout_text(
+                cr,
+                floor.label,
+                tag_x + tag_w / 2.0,
+                tag_y + 6.1,
+                6.4,
+                (*_ET_LEARN, 0.98),
+                font_family=self.config.font,
+                bold=True,
+            )
+
+        # 3. Structures (Main, Shack with Window & Pallet edges, Courtyard/Landmark, Gates)
+        for st in floor.structures:
+            self._draw_structure(cr, st, floor.callouts, arena_x, arena_y, arena_w, arena_h)
+
+        # 4. Callout pins & high-contrast pills
+        placed_pills: list[tuple[float, float, float, float]] = []
+        for co in floor.callouts:
+            self._draw_callout_pin(
+                cr, co, arena_x, arena_y, arena_w, arena_h, placed_pills
+            )
+
+    def _draw_structure(
+        self,
+        cr: cairo.Context,
+        st: StructureDef,
+        callouts: tuple[CalloutDef, ...],
+        ax: float,
+        ay: float,
+        aw: float,
+        ah: float,
+    ) -> None:
+        if st.kind == "gate":
+            if st.pos is not None:
+                gnx, gny = st.pos[0], st.pos[1]
+            elif st.rect is not None:
+                gnx = st.rect[0] + st.rect[2] / 2.0
+                gny = st.rect[1] + st.rect[3] / 2.0
+            else:
+                return
+            gx = ax + gnx * aw
+            gy = ay + gny * ah
+            odx, ody = gnx - 0.5, gny - 0.5
+            omag = math.hypot(odx, ody)
+            if omag > 1e-4:
+                gx += (odx / omag) * 4.5
+                gy += (ody / omag) * 4.5
+            if any(
+                co.role == "gate" and abs((ax + co.x * aw) - gx) < 22.0 and abs((ay + co.y * ah) - gy) < 12.0
+                for co in callouts
+            ):
+                return
+            gs = 11.0
+            _rounded_rect(cr, gx - gs / 2.0, gy - gs / 2.0, gs, gs, 3.0)
+            cr.set_source_rgba(*_ET_PANEL_2, 0.95)
+            cr.fill_preserve()
+            cr.set_source_rgba(*_ET_GOOD, 0.92)
+            cr.set_line_width(1.1)
+            cr.stroke()
+            _draw_layout_text(
+                cr,
+                st.label or "G",
+                gx,
+                gy + 0.1,
+                6.4,
+                (*_ET_GOOD, 0.98),
+                font_family=self.config.font,
+                bold=True,
+            )
+            return
+
+        if st.rect is None:
+            return
+
+        rx = ax + st.rect[0] * aw
+        ry = ay + st.rect[1] * ah
+        rw = max(8.0, st.rect[2] * aw)
+        rh = max(8.0, st.rect[3] * ah)
+        scx = st.rect[0] + st.rect[2] / 2.0
+        scy = st.rect[1] + st.rect[3] / 2.0
+        has_center_callout = any(math.hypot(co.x - scx, co.y - scy) < 0.085 for co in callouts)
+
+        if st.kind == "main":
+            _rounded_rect(cr, rx, ry, rw, rh, 3.5)
+            cr.set_source_rgba(*_ET_PANEL_HI, 0.92)
+            cr.fill_preserve()
+            cr.set_source_rgba(*_ET_BLOOD, 0.92)
+            cr.set_line_width(1.25)
+            cr.stroke()
+            if not has_center_callout and st.label and rw >= 26.0:
+                _draw_layout_text(
+                    cr,
+                    st.label,
+                    rx + rw / 2.0,
+                    ry + rh / 2.0,
+                    6.8,
+                    (*_ET_BRIGHT, 0.94),
+                    font_family=self.config.font,
+                    bold=True,
+                    max_width=rw - 4.0,
+                )
+        elif st.kind == "shack":
+            _rounded_rect(cr, rx, ry, rw, rh, 2.8)
+            cr.set_source_rgba(*_ET_SURVIVOR, 0.18)
+            cr.fill_preserve()
+            cr.set_source_rgba(*_ET_SURVIVOR, 0.90)
+            cr.set_line_width(1.2)
+            cr.stroke()
+
+            if st.window:
+                self._draw_wall_marker(
+                    cr, rx, ry, rw, rh, st.window, is_window=True
+                )
+            if st.pallet:
+                self._draw_wall_marker(
+                    cr, rx, ry, rw, rh, st.pallet, is_window=False
+                )
+            if not has_center_callout and st.label and rw >= 24.0:
+                _draw_layout_text(
+                    cr,
+                    st.label,
+                    rx + rw / 2.0,
+                    ry + rh / 2.0,
+                    6.0,
+                    (*_ET_SURVIVOR, 0.92),
+                    font_family=self.config.font,
+                    bold=True,
+                )
+        else:
+            # courtyard / landmark
+            _rounded_rect(cr, rx, ry, rw, rh, 3.0)
+            cr.set_source_rgba(*_ET_PANEL_2, 0.84)
+            cr.fill_preserve()
+            cr.set_source_rgba(*_ET_BORDER_STR, 0.72)
+            cr.set_line_width(0.95)
+            cr.stroke()
+            if not has_center_callout and st.label and rw >= 26.0:
+                _draw_layout_text(
+                    cr,
+                    st.label,
+                    rx + rw / 2.0,
+                    ry + rh / 2.0,
+                    6.3,
+                    (*_ET_DIM, 0.88),
+                    font_family=self.config.font,
+                    bold=True,
+                    max_width=rw - 3.0,
+                )
+
+    @staticmethod
+    def _draw_wall_marker(
+        cr: cairo.Context,
+        rx: float,
+        ry: float,
+        rw: float,
+        rh: float,
+        edge: str,
+        *,
+        is_window: bool,
+    ) -> None:
+        side = edge.strip().upper()[:1]
+        span = 0.48 if is_window else 0.42
+        if side in ("N", "S"):
+            seg = max(5.0, rw * span)
+            x0 = rx + (rw - seg) / 2.0
+            y0 = ry if side == "N" else ry + rh
+            x1, y1 = x0 + seg, y0
+        elif side in ("W", "E"):
+            seg = max(5.0, rh * span)
+            x0 = rx if side == "W" else rx + rw
+            y0 = ry + (rh - seg) / 2.0
+            x1, y1 = x0, y0 + seg
+        else:
+            return
+
+        cr.save()
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        # Dark gap cut in shack wall
+        cr.set_source_rgba(*_ET_BG, 0.96)
+        cr.set_line_width(3.6)
+        cr.move_to(x0, y0)
+        cr.line_to(x1, y1)
+        cr.stroke()
+
+        if is_window:
+            # Bright cyan/white window vault bar
+            cr.set_source_rgba(*_ET_LEARN, 0.98)
+            cr.set_line_width(2.5)
+            cr.move_to(x0, y0)
+            cr.line_to(x1, y1)
+            cr.stroke()
+            cr.set_source_rgba(*_ET_BRIGHT, 0.95)
+            cr.set_line_width(1.1)
+            cr.move_to(x0, y0)
+            cr.line_to(x1, y1)
+            cr.stroke()
+        else:
+            # Amber / --blood pallet bar
+            cr.set_source_rgba(*_ET_BLOOD, 0.92)
+            cr.set_line_width(2.8)
+            cr.move_to(x0, y0)
+            cr.line_to(x1, y1)
+            cr.stroke()
+            cr.set_source_rgba(*_ET_AMBER, 0.98)
+            cr.set_line_width(1.6)
+            cr.move_to(x0, y0)
+            cr.line_to(x1, y1)
+            cr.stroke()
+        cr.restore()
+
+    def _draw_callout_pin(
+        self,
+        cr: cairo.Context,
+        co: CalloutDef,
+        ax: float,
+        ay: float,
+        aw: float,
+        ah: float,
+        placed_pills: list[tuple[float, float, float, float]],
+    ) -> None:
+        px = ax + co.x * aw
+        py = ay + co.y * ah
+        rgb = _role_rgb(co.role)
+
+        label = format_callout_pin_text(co.clock, co.short or co.label)
+        font_sz = 6.5 if aw < 170.0 else 6.8
+        tw, th = _measure_layout_text(
+            cr, label, font_sz, font_family=self.config.font, bold=True, tabular=True
+        )
+        dot_space = 7.0
+        pw = min(aw - 4.0, tw + dot_space + 6.5)
+        ph = max(11.5, th + 2.6)
+
+        bx = max(ax + 1.5, min(ax + aw - pw - 1.5, px - pw / 2.0))
+        by = max(ay + 1.5, min(ay + ah - ph - 1.5, py - ph / 2.0))
+
+        # Light vertical nudge if colliding with an already placed callout pill
+        for ox, oy, ow, oh in placed_pills:
+            if bx < ox + ow + 1.0 and bx + pw + 1.0 > ox and by < oy + oh + 1.0 and by + ph + 1.0 > oy:
+                down_y = oy + oh + 1.5
+                up_y = oy - ph - 1.5
+                if down_y + ph <= ay + ah - 1.0:
+                    by = down_y
+                elif up_y >= ay + 1.0:
+                    by = up_y
+
+        placed_pills.append((bx, by, pw, ph))
+
+        _rounded_rect(cr, bx, by, pw, ph, 4.0)
+        cr.set_source_rgba(*_ET_BG, 0.88)
+        cr.fill_preserve()
+        cr.set_source_rgba(*rgb, 0.58 if co.role != "landmark" else 0.34)
+        cr.set_line_width(0.85)
+        cr.stroke()
+
+        dot_x = bx + 4.8
+        dot_y = by + ph / 2.0
+        cr.new_path()
+        cr.arc(dot_x, dot_y, 2.0, 0, 2 * math.pi)
+        cr.set_source_rgba(*rgb, 0.98)
+        cr.fill()
+
+        _draw_layout_text(
+            cr,
+            label,
+            bx + 8.8,
+            dot_y + 0.1,
+            font_sz,
+            (*_ET_BRIGHT, 0.97),
+            font_family=self.config.font,
+            bold=True,
+            tabular=True,
+            align="left",
+            max_width=max(16.0, pw - 11.0),
+        )
+
+    def _draw_picker(self, cr: cairo.Context) -> None:
+        in_rect = self.layout.picker_input_rect
+        if in_rect is None:
+            return
+        snap = self.snapshot
+
+        # Input bar (--panel-2 + --focus #f7f7f9 border)
+        _rounded_rect(cr, in_rect.x, in_rect.y, in_rect.w, in_rect.h, 6.0)
+        cr.set_source_rgba(*_ET_PANEL_2, 0.96)
+        cr.fill_preserve()
+        cr.set_source_rgba(*_ET_BRIGHT, 0.86)
+        cr.set_line_width(1.05)
+        cr.stroke()
+
+        query_txt = f"▸ {snap.picker_query}_" if snap.picker_query else "▸ Type map or realm…"
+        query_col = (*_ET_BRIGHT, 0.98) if snap.picker_query else (*_ET_DIM, 0.88)
+        _draw_layout_text(
+            cr,
+            query_txt,
+            in_rect.x + 7.0,
+            in_rect.y + in_rect.h / 2.0 - 0.5,
+            7.8,
+            query_col,
+            font_family=self.config.font,
+            bold=bool(snap.picker_query),
+            align="left",
+            max_width=in_rect.w - 64.0,
+        )
+        _draw_layout_text(
+            cr,
+            "1–5 · ESC",
+            in_rect.x + in_rect.w - 6.5,
+            in_rect.y + in_rect.h / 2.0 - 0.5,
+            6.7,
+            (*_ET_DIM, 0.82),
+            font_family=self.config.font,
+            bold=True,
+            tabular=True,
+            align="right",
+        )
+
+        # Remaining timeout progress bar along bottom edge of input bar
+        frac = max(0.0, min(1.0, snap.picker_remaining / max(0.1, snap.picker_timeout)))
+        if frac > 0.01:
+            bar_w = (in_rect.w - 8.0) * frac
+            cr.set_source_rgba(*_ET_LEARN, 0.90)
+            cr.set_line_width(1.6)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.move_to(in_rect.x + 4.0, in_rect.y + in_rect.h - 1.6)
+            cr.line_to(in_rect.x + 4.0 + bar_w, in_rect.y + in_rect.h - 1.6)
+            cr.stroke()
+
+        # Filtered match rows [1]..[5]
+        items = snap.picker_items
+        if not items and self.layout.picker_row_rects:
+            r0 = self.layout.picker_row_rects[0]
+            _draw_layout_text(
+                cr,
+                "No matching maps",
+                r0.x + 6.0,
+                r0.y + r0.h / 2.0,
+                7.3,
+                (*_ET_DIM, 0.85),
+                font_family=self.config.font,
+                bold=False,
+                align="left",
+            )
+            return
+
+        for idx, (item, r_rect) in enumerate(zip(items, self.layout.picker_row_rects)):
+            is_top = idx == 0
+            _rounded_rect(cr, r_rect.x, r_rect.y, r_rect.w, r_rect.h, 4.5)
+            cr.set_source_rgba(*(_ET_PANEL_HI if is_top else _ET_PANEL_2), 0.92 if is_top else 0.72)
+            cr.fill_preserve()
+            cr.set_source_rgba(*(_ET_LEARN if is_top else _ET_BORDER), 0.65 if is_top else 0.75)
+            cr.set_line_width(0.8)
+            cr.stroke()
+
+            row_text = f"[{idx + 1}] {item.map_name} · {item.realm_short}"
+            _draw_layout_text(
+                cr,
+                row_text,
+                r_rect.x + 6.0,
+                r_rect.y + r_rect.h / 2.0 + 0.1,
+                7.3,
+                (*(_ET_BRIGHT if is_top else _ET_TEXT), 0.96 if is_top else 0.88),
+                font_family=self.config.font,
+                bold=is_top,
+                tabular=True,
+                align="left",
+                max_width=r_rect.w - 12.0,
+            )

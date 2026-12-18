@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dbd-input-overlay"
+version = "0.5.0"
+description = "Entity Tracker desktop overlays for Dead by Daylight (Input HUD, Recent Form, Chase Timer, Auto-Recording, Comp Clock Callout Maps) on Linux & Windows 10/11."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "pycairo>=1.20",
+    "evdev>=1.6; sys_platform == 'linux'",
+]
+
+[project.optional-dependencies]
+linux = [
+    "PyGObject>=3.44",
+    "mss>=9.0",
+]
+windows = [
+    "mss>=9.0",
+    "pycaw>=20230407",
+    "comtypes>=1.2",
+    "keyring>=24.0",
+    "winocr>=0.0.1; sys_platform == 'win32'",
+]
+build = [
+    "pyinstaller>=6.3",
+]
+
+[project.scripts]
+dbd-input-overlay = "dbd_overlay.__main__:run"
+
+[tool.setuptools.packages.find]
+include = ["dbd_overlay*"]
+
+[tool.setuptools.package-data]
+dbd_overlay = ["data/*.json"]

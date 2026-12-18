@@ -100,6 +100,15 @@ class ConfigTests(unittest.TestCase):
                 record_mic="default_input",
                 record_auto_audio=True,
                 record_auto_start="loadscreen",
+                show_map=True,
+                map_anchor="bottom-left",
+                map_scale=1.25,
+                map_margin=22,
+                map_pos_x=0.82,
+                map_pos_y=0.74,
+                map_picker_key="F6",
+                map_auto_detect=False,
+                map_custom_variants=False,
             )
 
             save_config(path, cfg)
@@ -115,7 +124,8 @@ class ConfigTests(unittest.TestCase):
                 "history_limit = 999\nhistory_scale = 0.1\n"
                 'chase_anchor = "diagonal"\nchase_toggle_key = "F99"\nchase_limit = 99\n'
                 'record_anchor = "diagonal"\nrecord_toggle_key = "F0"\n'
-                "record_warn_minutes = 999\nrecord_idle_remind_sec = 2\n",
+                "record_warn_minutes = 999\nrecord_idle_remind_sec = 2\n"
+                'map_anchor = "diagonal"\nmap_picker_key = "F99"\nmap_scale = 5.0\n',
                 encoding="utf-8",
             )
 
@@ -132,6 +142,9 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.record_toggle_key, "F4")
             self.assertEqual(cfg.record_warn_minutes, 60)
             self.assertEqual(cfg.record_idle_remind_sec, 15)
+            self.assertEqual(cfg.map_anchor, "bottom-right")
+            self.assertEqual(cfg.map_picker_key, "F5")
+            self.assertEqual(cfg.map_scale, 2.0)
 
 
 if __name__ == "__main__":

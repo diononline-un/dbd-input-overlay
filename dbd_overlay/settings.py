@@ -9,19 +9,31 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-gi.require_version("Gtk4LayerShell", "1.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
-from gi.repository import Gtk4LayerShell  # noqa: E402
+
+Gtk4LayerShell = None
+try:
+    gi.require_version("Gtk4LayerShell", "1.0")
+    from gi.repository import Gtk4LayerShell as _Gtk4LayerShell  # noqa: E402
+
+    Gtk4LayerShell = _Gtk4LayerShell
+except (ValueError, ImportError):
+    pass
 
 from .chase import F_KEYS  # noqa: E402
 from .colors import parse_hex_color  # noqa: E402
 from .config import Config  # noqa: E402
 from .history import PALETTES  # noqa: E402
+from .map_callout import MapCalloutState, MapCatalog  # noqa: E402
 from .position import ANCHORS, anchor_origin, origin_to_ratios, resolve_origin  # noqa: E402
 from .recorder import AUTO_START_MODES  # noqa: E402
+
+
+def _layer_shell_usable() -> bool:
+    return Gtk4LayerShell is not None and bool(Gtk4LayerShell.is_supported())
 
 # Entity Tracker DESIGN.md v1.4 tokens:
 # --bg: #09090b | --panel: #111114 | --panel-2: #18181c | --panel-hi: #232328
@@ -53,6 +65,7 @@ OVERLAY_ITEMS: tuple[tuple[str, str, tuple[float, float, float]], ...] = (
     ("history", "Form", (0.498, 0.698, 1.000)),    # --survivor #7fb2ff
     ("chase", "Chase", (0.710, 0.549, 1.000)),     # --hub-tracker #b58cff
     ("record", "REC", (1.000, 0.200, 0.294)),      # --blood #ff334b
+    ("map", "Map", (0.173, 0.812, 0.722)),         # --hub-learn #2ccfb8
 )
 
 # Swatches drawn directly from Entity Tracker DESIGN.md v1.4 palette
@@ -146,6 +159,9 @@ class SettingsWindow:
         keyring_available: bool = True,
         initial_history_status: str = "",
         has_saved_token: bool = False,
+        map_catalog: MapCatalog | None = None,
+        map_state: MapCalloutState | None = None,
+        on_map_action: Callable[[str], None] | None = None,
     ) -> None:
         self.app = app
         self.config = config
@@ -160,6 +176,10 @@ class SettingsWindow:
         self.keyring_available = keyring_available
         self._has_saved_token = has_saved_token
         self._initial_history_status = initial_history_status
+        self.map_catalog = map_catalog
+        self.map_state = map_state
+        self.on_map_action = on_map_action
+        self._map_variant_indices: list[int] = [0]
         self._updating = False
         self._selected_item = "input"
         self._drag_item: str | None = None
@@ -197,7 +217,9 @@ class SettingsWindow:
         self.canvas.queue_draw()
 
     def present(self) -> None:
-        Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+        if _layer_shell_usable():
+            Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+        self.refresh_map_preview()
         self.canvas.queue_draw()
         self.window.present()
         GLib.idle_add(self._focus_first)
@@ -207,7 +229,8 @@ class SettingsWindow:
         return GLib.SOURCE_REMOVE
 
     def hide(self) -> None:
-        Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.NONE)
+        if _layer_shell_usable():
+            Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.NONE)
         self.window.hide()
 
     def _on_close_request(self, window: Gtk.Window) -> bool:
@@ -479,7 +502,10 @@ class SettingsWindow:
         close.set_tooltip_text("Close settings (Esc)")
         close.connect("clicked", lambda _button: self.hide())
         topbar.append(close)
-        outer.append(topbar)
+
+        top_handle = Gtk.WindowHandle()
+        top_handle.set_child(topbar)
+        outer.append(top_handle)
 
         # Body container (16px padding on 4px grid)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -505,7 +531,7 @@ class SettingsWindow:
         head_box.append(title_row)
 
         lead = Gtk.Label(
-            label="Position every HUD element on your display, record full trials and sync recent form",
+            label="Position every HUD element on your display, record full trials, view comp callout maps and sync recent form",
             xalign=0,
         )
         lead.add_css_class("et-hub-lead")
@@ -514,13 +540,14 @@ class SettingsWindow:
         body.append(head_box)
 
         # Navigation Pill Family (DESIGN.md §6 v1.4: 32px height, radius 999, 8px gap)
-        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         first_tab: Gtk.ToggleButton | None = None
         for tab_id, tab_title in (
-            ("layout", "Layout & size"),
-            ("recording", "Trial recording"),
+            ("layout", "Layout"),
+            ("recording", "Recording"),
             ("input_chase", "Input & chase"),
             ("history", "Recent form"),
+            ("maps", "Callouts"),
         ):
             btn = Gtk.ToggleButton(label=tab_title)
             btn.add_css_class("et-pill")
@@ -545,6 +572,7 @@ class SettingsWindow:
         self.stack.add_named(self._build_recording_tab(), "recording")
         self.stack.add_named(self._build_input_chase_tab(), "input_chase")
         self.stack.add_named(self._build_history_tab(), "history")
+        self.stack.add_named(self._build_maps_tab(), "maps")
         outer.append(body)
 
         # Footer
@@ -629,15 +657,17 @@ class SettingsWindow:
 
         canvas_card.append(self.canvas)
 
-        # Element selector pills + live visibility switches
-        selector_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # Element selector pills + live visibility switches (2-row 3-column grid so 5 items never clip)
+        selector_grid = Gtk.Grid(row_spacing=8, column_spacing=8)
+        selector_grid.set_column_homogeneous(True)
         first_item_btn: Gtk.ToggleButton | None = None
         toggle_fields = {
             "history": "show_history",
             "chase": "show_chase",
             "record": "show_recording",
+            "map": "show_map",
         }
-        for item_id, label_text, _rgb in OVERLAY_ITEMS:
+        for idx, (item_id, label_text, _rgb) in enumerate(OVERLAY_ITEMS):
             pill_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             pill_box.set_hexpand(True)
             sel_btn = Gtk.ToggleButton(label=label_text)
@@ -660,9 +690,9 @@ class SettingsWindow:
                 sw.connect("notify::active", self._on_switch_changed, field, sw)
                 self._switches.setdefault(field, []).append(sw)
                 pill_box.append(sw)
-            selector_row.append(pill_box)
+            selector_grid.attach(pill_box, idx % 3, idx // 3, 1, 1)
 
-        canvas_card.append(selector_row)
+        canvas_card.append(selector_grid)
         box.append(canvas_card)
 
         # Unified Size Card: Master Scale (all together) + Selected Element Scale
@@ -694,7 +724,7 @@ class SettingsWindow:
         )
         equalize_btn = Gtk.Button(label="Match all")
         equalize_btn.add_css_class("et-pill")
-        equalize_btn.set_tooltip_text("Set all four individual element scales to 1.0×")
+        equalize_btn.set_tooltip_text("Set all five individual element scales to 1.0×")
         equalize_btn.connect("clicked", self._on_equalize_scales_clicked)
         item_row.append(self.item_scale_label)
         item_row.append(self.item_scale_widget)
@@ -926,6 +956,121 @@ class SettingsWindow:
         box.append(disp_card)
         return scroll
 
+    def _build_maps_tab(self) -> Gtk.Widget:
+        scroll, box = self._wrap_tab()
+
+        cfg_card = self._card()
+        cfg_card.append(self._section_head("Comp clock callout overlay"))
+        cfg_card.append(self._switch_row("Show map callout overlay", "show_map"))
+        cfg_card.append(
+            self._switch_row("Auto-detect map on trial spawn (audio + banner OCR)", "map_auto_detect")
+        )
+        cfg_card.append(
+            self._switch_row("Include Custom / Comp map variants", "map_custom_variants")
+        )
+
+        picker_hk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        picker_hk_lbl = Gtk.Label(label="Type-to-filter picker hotkey", xalign=0)
+        picker_hk_lbl.add_css_class("et-body")
+        picker_hk_lbl.set_hexpand(True)
+        picker_dropdown = Gtk.DropDown.new_from_strings(list(F_KEYS))
+        picker_dropdown.connect("notify::selected", self._on_hotkey_changed, "map_picker_key")
+        picker_hk_row.append(picker_hk_lbl)
+        picker_hk_row.append(picker_dropdown)
+        self._hotkey_dropdowns["map_picker_key"] = picker_dropdown
+        cfg_card.append(picker_hk_row)
+        box.append(cfg_card)
+
+        prev_card = self._card()
+        prev_card.append(self._section_head("Live map preview & override"))
+
+        realm_names = (
+            [r.name for r in self.map_catalog.realms]
+            if (self.map_catalog and self.map_catalog.realms)
+            else ["No realms loaded"]
+        )
+        r_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        r_lbl = Gtk.Label(label="Realm", xalign=0)
+        r_lbl.add_css_class("et-body")
+        r_lbl.set_hexpand(True)
+        self.map_realm_dropdown = Gtk.DropDown.new_from_strings(realm_names)
+        self.map_realm_dropdown.connect("notify::selected", self._on_preview_realm_changed)
+        r_row.append(r_lbl)
+        r_row.append(self.map_realm_dropdown)
+        prev_card.append(r_row)
+
+        m_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        m_lbl = Gtk.Label(label="Map", xalign=0)
+        m_lbl.add_css_class("et-body")
+        m_lbl.set_hexpand(True)
+        self.map_name_dropdown = Gtk.DropDown.new_from_strings(["—"])
+        self.map_name_dropdown.connect("notify::selected", self._on_preview_map_changed)
+        m_row.append(m_lbl)
+        m_row.append(self.map_name_dropdown)
+        prev_card.append(m_row)
+
+        v_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        v_lbl = Gtk.Label(label="Variant", xalign=0)
+        v_lbl.add_css_class("et-body")
+        v_lbl.set_hexpand(True)
+        self.map_variant_dropdown = Gtk.DropDown.new_from_strings(["I"])
+        self.map_variant_dropdown.connect("notify::selected", self._on_preview_variant_changed)
+        v_row.append(v_lbl)
+        v_row.append(self.map_variant_dropdown)
+        prev_card.append(v_row)
+
+        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.map_flip_btn = Gtk.Button(label="180° Flip")
+        self.map_flip_btn.add_css_class("et-pill")
+        self.map_flip_btn.connect("clicked", self._on_map_flip_clicked)
+        act_row.append(self.map_flip_btn)
+
+        self.map_idle_btn = Gtk.Button(label="Waiting (idle)")
+        self.map_idle_btn.add_css_class("et-pill")
+        self.map_idle_btn.connect("clicked", self._on_map_idle_clicked)
+        act_row.append(self.map_idle_btn)
+
+        self.map_rescan_btn = Gtk.Button(label="Scan banner now")
+        self.map_rescan_btn.add_css_class("et-pill")
+        self.map_rescan_btn.connect("clicked", self._on_map_rescan_clicked)
+        act_row.append(self.map_rescan_btn)
+        prev_card.append(act_row)
+
+        self.map_status_label = Gtk.Label(label="Waiting for trial", xalign=0)
+        self.map_status_label.add_css_class("et-muted")
+        self.map_status_label.set_wrap(True)
+        prev_card.append(self.map_status_label)
+        box.append(prev_card)
+
+        ref_card = self._card()
+        ref_card.append(self._section_head("Numpad blind controls (in-game)"))
+        grid = Gtk.Grid(row_spacing=6, column_spacing=18)
+        grid.set_column_homogeneous(True)
+        bindings = (
+            ("KP7 / KP9", "Prev / next Realm"),
+            ("KP4 / KP6", "Prev / next Map"),
+            ("KP1 / KP3", "Prev / next Variant"),
+            ("KP5", "180° clock & shack flip"),
+            ("KP8", "Scan spawn banner now"),
+            ("KP0", "Hide / show in trial"),
+            ("KP2", "Reset to waiting"),
+            ("F5 / KP.", "Type-to-filter (1–5 pick)"),
+        )
+        for idx, (keys_txt, desc_txt) in enumerate(bindings):
+            cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            k_lbl = Gtk.Label(label=keys_txt, xalign=0)
+            k_lbl.add_css_class("et-label")
+            k_lbl.set_width_chars(10)
+            d_lbl = Gtk.Label(label=desc_txt, xalign=0)
+            d_lbl.add_css_class("et-muted")
+            cell.append(k_lbl)
+            cell.append(d_lbl)
+            grid.attach(cell, idx % 2, idx // 2, 1, 1)
+        ref_card.append(grid)
+        box.append(ref_card)
+
+        return scroll
+
     # ── Screen Canvas Geometry & Drawing ───────────────────────────────────
 
     def _monitor_size(self) -> tuple[int, int]:
@@ -950,6 +1095,7 @@ class SettingsWindow:
             "history": (160, 56),
             "chase": (240, 62),
             "record": (180, 48),
+            "map": (244, 276),
         }
 
     def _item_enabled(self, item_id: str) -> bool:
@@ -959,6 +1105,8 @@ class SettingsWindow:
             return self.config.show_chase
         if item_id == "record":
             return self.config.show_recording
+        if item_id == "map":
+            return self.config.show_map
         return True
 
     def _item_origin(
@@ -979,6 +1127,11 @@ class SettingsWindow:
                 self.config.chase_anchor, mon_w, mon_h, win_w, win_h,
                 self.config.chase_margin, self.config.chase_pos_x, self.config.chase_pos_y,
             )
+        if item_id == "map":
+            return resolve_origin(
+                self.config.map_anchor, mon_w, mon_h, win_w, win_h,
+                self.config.map_margin, self.config.map_pos_x, self.config.map_pos_y,
+            )
         return resolve_origin(
             self.config.record_anchor, mon_w, mon_h, win_w, win_h,
             self.config.record_margin, self.config.record_pos_x, self.config.record_pos_y,
@@ -993,6 +1146,8 @@ class SettingsWindow:
             self.config.chase_pos_x, self.config.chase_pos_y = rx, ry
         elif item_id == "record":
             self.config.record_pos_x, self.config.record_pos_y = rx, ry
+        elif item_id == "map":
+            self.config.map_pos_x, self.config.map_pos_y = rx, ry
 
     def _snap_points_canvas(self, cw: float, ch: float) -> dict[str, tuple[float, float]]:
         pad = 12.0
@@ -1169,7 +1324,7 @@ class SettingsWindow:
             btn = self._item_select_buttons.get(item_id)
             if btn is not None:
                 btn.set_active(True)
-            names = {"input": "Input", "history": "Form", "chase": "Chase", "record": "REC"}
+            names = {"input": "Input", "history": "Form", "chase": "Chase", "record": "REC", "map": "Map"}
             self.item_scale_label.set_text(f"Element: {names.get(item_id, item_id)}")
             self.item_scale_widget.set_value(self._get_item_scale(item_id))
         finally:
@@ -1284,6 +1439,12 @@ class SettingsWindow:
         return labels
 
     def _init_layer_shell(self) -> None:
+        if not _layer_shell_usable():
+            if self.monitor is not None:
+                geometry = self.monitor.get_geometry()
+                win_h = min(WINDOW_HEIGHT, max(560, geometry.height - 48))
+                self.window.set_default_size(WINDOW_WIDTH, win_h)
+            return
         Gtk4LayerShell.init_for_window(self.window)
         Gtk4LayerShell.set_namespace(self.window, "dbd-input-overlay-settings")
         Gtk4LayerShell.set_layer(self.window, Gtk4LayerShell.Layer.OVERLAY)
@@ -1314,6 +1475,8 @@ class SettingsWindow:
             return self.config.chase_scale
         if item_id == "record":
             return self.config.record_scale
+        if item_id == "map":
+            return self.config.map_scale
         return self.config.scale
 
     def _set_item_scale(self, item_id: str, value: float) -> str:
@@ -1326,6 +1489,9 @@ class SettingsWindow:
         if item_id == "record":
             self.config.record_scale = value
             return "record_scale"
+        if item_id == "map":
+            self.config.map_scale = value
+            return "map_scale"
         self.config.scale = value
         return "scale"
 
@@ -1367,6 +1533,7 @@ class SettingsWindow:
             self.hex_entry.set_text(self.config.accent)
             self._select_swatch(self.config.accent)
             self._refresh_token_ui(self._initial_history_status)
+            self.refresh_map_preview()
         finally:
             self._updating = False
         self.canvas.queue_draw()
@@ -1414,6 +1581,7 @@ class SettingsWindow:
         self.config.history_scale = 1.0
         self.config.chase_scale = 1.0
         self.config.record_scale = 1.0
+        self.config.map_scale = 1.0
         self._updating = True
         try:
             self.item_scale_widget.set_value(1.0)
@@ -1452,6 +1620,8 @@ class SettingsWindow:
             self._updating = False
         self.canvas.queue_draw()
         self.on_change(field)
+        if field == "map_custom_variants":
+            self.refresh_map_preview()
 
     def _on_swatch_clicked(self, _button: Gtk.Button, color: str) -> None:
         if self._updating:
@@ -1583,6 +1753,128 @@ class SettingsWindow:
         self.config.record_idle_remind_sec = int(round(scale.get_value()))
         self.on_change("record_idle_remind_sec")
 
+    def refresh_map_preview(self, status_note: str = "") -> None:
+        if self.map_catalog is None or not self.map_catalog.realms or self.map_state is None:
+            return
+        was_updating = self._updating
+        self._updating = True
+        try:
+            r_idx = max(0, min(len(self.map_catalog.realms) - 1, self.map_state.realm_idx))
+            self.map_realm_dropdown.set_selected(r_idx)
+            realm = self.map_catalog.realms[r_idx]
+
+            map_labels = [m.name for m in realm.maps]
+            self.map_name_dropdown.set_model(Gtk.StringList.new(map_labels))
+            m_idx = max(0, min(len(realm.maps) - 1, self.map_state.map_idx))
+            self.map_name_dropdown.set_selected(m_idx)
+
+            map_def = realm.maps[m_idx]
+            if self.config.map_custom_variants:
+                allowed = list(range(len(map_def.variants)))
+            else:
+                allowed = [
+                    i for i, v in enumerate(map_def.variants) if v.pool == "standard"
+                ] or [0]
+            self._map_variant_indices = allowed
+            var_labels = [
+                f"{map_def.variants[i].label} · {map_def.variants[i].title} ({map_def.variants[i].pool})"
+                for i in allowed
+            ]
+            self.map_variant_dropdown.set_model(Gtk.StringList.new(var_labels))
+            pos = allowed.index(self.map_state.variant_idx) if self.map_state.variant_idx in allowed else 0
+            self.map_variant_dropdown.set_selected(pos)
+
+            snap = self.map_state.snapshot()
+            if status_note:
+                self.map_status_label.set_text(status_note)
+            elif snap.mode == "active" and snap.variant and snap.realm:
+                flip_tag = " · 180° flipped" if snap.flipped_180 else ""
+                self.map_status_label.set_text(
+                    f"Active: {snap.variant.title} ({snap.realm.short_name}){flip_tag}"
+                )
+            elif snap.mode == "hidden":
+                self.map_status_label.set_text("Hidden in trial (KP0 to show)")
+            else:
+                self.map_status_label.set_text(
+                    f"Waiting for trial · press {self.config.map_picker_key} or pick above"
+                )
+        finally:
+            self._updating = was_updating
+
+    def _enable_map_if_needed(self) -> None:
+        if not self.config.show_map:
+            self.config.show_map = True
+            self._updating = True
+            try:
+                for sw in self._switches.get("show_map", ()):
+                    sw.set_active(True)
+            finally:
+                self._updating = False
+            self.on_change("show_map")
+
+    def _on_preview_realm_changed(self, dropdown: Gtk.DropDown, _param) -> None:
+        if self._updating or self.map_catalog is None or self.map_state is None:
+            return
+        r_idx = dropdown.get_selected()
+        if 0 <= r_idx < len(self.map_catalog.realms):
+            self.map_state.select_map(r_idx, 0, 0)
+            self._enable_map_if_needed()
+            self.refresh_map_preview()
+            self.canvas.queue_draw()
+            if self.on_map_action is not None:
+                self.on_map_action("override")
+
+    def _on_preview_map_changed(self, dropdown: Gtk.DropDown, _param) -> None:
+        if self._updating or self.map_catalog is None or self.map_state is None:
+            return
+        r_idx = self.map_state.realm_idx
+        realm = self.map_catalog.realms[r_idx]
+        m_idx = dropdown.get_selected()
+        if 0 <= m_idx < len(realm.maps):
+            self.map_state.select_map(r_idx, m_idx, 0)
+            self._enable_map_if_needed()
+            self.refresh_map_preview()
+            self.canvas.queue_draw()
+            if self.on_map_action is not None:
+                self.on_map_action("override")
+
+    def _on_preview_variant_changed(self, dropdown: Gtk.DropDown, _param) -> None:
+        if self._updating or self.map_catalog is None or self.map_state is None:
+            return
+        sel = dropdown.get_selected()
+        if 0 <= sel < len(self._map_variant_indices):
+            v_idx = self._map_variant_indices[sel]
+            self.map_state.select_map(self.map_state.realm_idx, self.map_state.map_idx, v_idx)
+            self._enable_map_if_needed()
+            self.refresh_map_preview()
+            self.canvas.queue_draw()
+            if self.on_map_action is not None:
+                self.on_map_action("override")
+
+    def _on_map_flip_clicked(self, _button: Gtk.Button) -> None:
+        if self.map_state is None:
+            return
+        self.map_state.handle_numpad("KP5")
+        self._enable_map_if_needed()
+        self.refresh_map_preview()
+        if self.on_map_action is not None:
+            self.on_map_action("flip")
+
+    def _on_map_idle_clicked(self, _button: Gtk.Button) -> None:
+        if self.map_state is None:
+            return
+        self.map_state.reset_idle()
+        self.refresh_map_preview()
+        self.canvas.queue_draw()
+        if self.on_map_action is not None:
+            self.on_map_action("idle")
+
+    def _on_map_rescan_clicked(self, _button: Gtk.Button) -> None:
+        self._enable_map_if_needed()
+        self.refresh_map_preview("Scanning bottom-left trial banner…")
+        if self.on_map_action is not None:
+            self.on_map_action("rescan")
+
     def _reset(self) -> None:
         defaults = Config()
         for field in (
@@ -1633,6 +1925,15 @@ class SettingsWindow:
             "record_idle_remind_sec",
             "record_auto_audio",
             "record_auto_start",
+            "show_map",
+            "map_anchor",
+            "map_scale",
+            "map_margin",
+            "map_pos_x",
+            "map_pos_y",
+            "map_picker_key",
+            "map_auto_detect",
+            "map_custom_variants",
         ):
             setattr(self.config, field, getattr(defaults, field))
         self._load_controls()

@@ -21,6 +21,7 @@ HEADER_SAFE_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 _SECRET = None
 _SCHEMA = None
+_PY_KEYRING = None
 try:
     import gi
 
@@ -34,7 +35,12 @@ try:
         {"service": _Secret.SchemaAttributeType.STRING},
     )
 except (ImportError, ValueError):
-    pass
+    try:
+        import keyring as _keyring  # type: ignore[import-not-found]
+
+        _PY_KEYRING = _keyring
+    except ImportError:
+        pass
 
 
 class HistoryError(Exception):
@@ -77,14 +83,24 @@ def normalize_token(raw: str) -> str:
     return value
 
 
+_KEYRING_SERVICE = "io.github.diononline.DbdInputOverlay"
+
+
 def has_keyring() -> bool:
-    return _SECRET is not None and _SCHEMA is not None
+    return (_SECRET is not None and _SCHEMA is not None) or (_PY_KEYRING is not None)
 
 
 def load_api_token() -> str:
     if _SECRET is not None and _SCHEMA is not None:
         try:
             stored = _SECRET.password_lookup_sync(_SCHEMA, {"service": "entity-tracker"}, None)
+            if stored:
+                return normalize_token(stored)
+        except Exception:
+            pass
+    elif _PY_KEYRING is not None:
+        try:
+            stored = _PY_KEYRING.get_password(_KEYRING_SERVICE, "entity-tracker")
             if stored:
                 return normalize_token(stored)
         except Exception:
@@ -96,31 +112,43 @@ def store_api_token(raw: str) -> bool:
     token = normalize_token(raw)
     if not token:
         return clear_api_token()
-    if _SECRET is None or _SCHEMA is None:
-        return False
-    try:
-        return bool(
-            _SECRET.password_store_sync(
-                _SCHEMA,
-                {"service": "entity-tracker"},
-                _SECRET.COLLECTION_DEFAULT,
-                "DBD Input Overlay – Entity Tracker API Token",
-                token,
-                None,
+    if _SECRET is not None and _SCHEMA is not None:
+        try:
+            return bool(
+                _SECRET.password_store_sync(
+                    _SCHEMA,
+                    {"service": "entity-tracker"},
+                    _SECRET.COLLECTION_DEFAULT,
+                    "DBD Input Overlay – Entity Tracker API Token",
+                    token,
+                    None,
+                )
             )
-        )
-    except Exception:
-        return False
+        except Exception:
+            return False
+    if _PY_KEYRING is not None:
+        try:
+            _PY_KEYRING.set_password(_KEYRING_SERVICE, "entity-tracker", token)
+            return True
+        except Exception:
+            return False
+    return False
 
 
 def clear_api_token() -> bool:
-    if _SECRET is None or _SCHEMA is None:
-        return False
-    try:
-        _SECRET.password_clear_sync(_SCHEMA, {"service": "entity-tracker"}, None)
-        return True
-    except Exception:
-        return False
+    if _SECRET is not None and _SCHEMA is not None:
+        try:
+            _SECRET.password_clear_sync(_SCHEMA, {"service": "entity-tracker"}, None)
+            return True
+        except Exception:
+            return False
+    if _PY_KEYRING is not None:
+        try:
+            _PY_KEYRING.delete_password(_KEYRING_SERVICE, "entity-tracker")
+            return True
+        except Exception:
+            return True
+    return False
 
 
 def validate_api_url(url: str) -> str:

@@ -6,10 +6,28 @@ BIN="$HOME/.local/bin/dbd-input-overlay"
 DESKTOP="$HOME/.local/share/applications/dbd-input-overlay.desktop"
 SYSTEMD_DIR="$HOME/.config/systemd/user"
 
-if ! pacman -Q gtk4-layer-shell >/dev/null 2>&1 && [[ ! -d "$HOME/.local/opt/gtk4-layer-shell/usr/lib" ]]; then
-    echo "gtk4-layer-shell fehlt. Zuerst ausführen:" >&2
-    echo "  sudo pacman -S --needed gtk4-layer-shell python-gobject python-evdev" >&2
+_print_distro_pkg_hint() {
+    if command -v pacman >/dev/null 2>&1; then
+        echo "  sudo pacman -S --needed gtk4 gtk4-layer-shell python-gobject python-cairo python-evdev tesseract tesseract-data-eng grim" >&2
+    elif command -v apt-get >/dev/null 2>&1; then
+        echo "  sudo apt-get update && sudo apt-get install -y gir1.2-gtk-4.0 libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo python3-cairo python3-evdev tesseract-ocr tesseract-ocr-eng grim" >&2
+    elif command -v dnf >/dev/null 2>&1; then
+        echo "  sudo dnf install -y gtk4 gtk4-layer-shell python3-gobject python3-cairo python3-evdev tesseract tesseract-langpack-eng grim" >&2
+    else
+        echo "  Install GTK4, gtk4-layer-shell (for Wayland), PyGObject, pycairo, python-evdev, and optional tesseract + grim via your distro package manager." >&2
+    fi
+}
+
+if ! python3 -c "import cairo, evdev, gi; gi.require_version('Gtk', '4.0')" >/dev/null 2>&1; then
+    echo "Required Python/GTK4 packages are missing. Install them first:" >&2
+    _print_distro_pkg_hint
     exit 1
+fi
+
+if ! ldconfig -p 2>/dev/null | grep -q 'libgtk4-layer-shell\.so' && [[ ! -d "$HOME/.local/opt/gtk4-layer-shell/usr/lib" ]]; then
+    echo "Note: gtk4-layer-shell was not detected; Wayland compositors without it will use GTK4/X11 fallback mode." >&2
+    echo "For native Wayland layer-shell overlays (KDE, niri, Hyprland, Sway), install:" >&2
+    _print_distro_pkg_hint
 fi
 
 chmod +x "$ROOT/scripts/dbd-post-save.sh" \
