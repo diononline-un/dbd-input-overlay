@@ -14,7 +14,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .recorder import AUTO_START_MODES, AutoRecordEngine, default_state_dir
+from .recorder import (
+    AUTO_START_MODES,
+    AutoRecordEngine,
+    SteamOverlayTracker,
+    default_state_dir,
+)
 
 # Win32 Raw Input constants (platform-neutral integers so decoding is unit-testable anywhere)
 RI_KEY_MAKE = 0x00
@@ -415,6 +420,7 @@ class WinAudioAutoMonitor:
         self._hint_until = 0.0
         self._connected = False
         self._unfocused_has_audio = False
+        self._steam_overlay = SteamOverlayTracker()
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -504,10 +510,15 @@ class WinAudioAutoMonitor:
                     continue
 
                 dbfs = peak_to_dbfs(max_peak)
-                if not self._unfocused_has_audio and dbfs > -55.0 and not is_dbd_focused():
-                    self._unfocused_has_audio = True
+                t_now = time.monotonic()
+                if dbfs > -55.0:
+                    self._steam_overlay.notify_active_audio(t_now)
+                    if not self._unfocused_has_audio and not is_dbd_focused():
+                        self._unfocused_has_audio = True
 
-                ignore_silence = dbfs < -62.0 and not self._unfocused_has_audio and not is_dbd_focused()
+                ignore_silence = self._steam_overlay.is_active(t_now) or (
+                    dbfs < -62.0 and not self._unfocused_has_audio and not is_dbd_focused()
+                )
                 with self._lock:
                     mode_now = self._start_mode
                     action = self.engine.step(

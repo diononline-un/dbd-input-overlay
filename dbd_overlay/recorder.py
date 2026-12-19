@@ -4,6 +4,7 @@ import array
 import json
 import math
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -40,6 +41,18 @@ TRIAL_LOBBY_RETURN_ARM_SEC = 10.0
 MANUAL_MIDMATCH_ARM_SEC = 60.0
 UNLOAD_STOP_SEC = 2.5
 GAME_EXIT_STOP_SEC = 3.0
+STEAM_OVERLAY_UNMUTE_GRACE_SEC = 0.75
+STEAM_OVERLAY_ACTIVE_AUDIO_RESET_SEC = 2.0
+STEAM_OVERLAY_SEED_BYTES = 65536
+STEAM_OVERLAY_MAX_READ_BYTES = 262144
+
+_STEAM_CREATE_RE = re.compile(r"CreatingPopup\s+name:desktopoverlay_uid(\d+)")
+_STEAM_VIS_RE = re.compile(
+    r"desktopoverlay_uid(\d+)[^:\n]*:\s*(?:"
+    r"WasHidden\s+([01]):\s*\([^)]*\)\s*(\d+)x(\d+)"
+    r"|Applying safe browser shutdown"
+    r")"
+)
 
 
 def format_clock(seconds: float) -> str:
@@ -92,6 +105,184 @@ def is_dbd_focused() -> bool:
     from .platform_linux import is_dbd_focused as _linux_focused
 
     return _linux_focused()
+
+
+def default_steam_webhelper_log() -> Path | None:
+    """Locate Steam's active logs/webhelper.txt across Linux (native/Flatpak) and Windows."""
+    env_override = os.environ.get("DBD_STEAM_WEBHELPER_LOG", "").strip()
+    if env_override:
+        candidate = Path(env_override).expanduser()
+        return candidate if candidate.is_file() else None
+
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                steam_path, _ = winreg.QueryValueEx(key, "SteamPath")
+                if steam_path:
+                    candidates.append(Path(str(steam_path)) / "logs" / "webhelper.txt")
+        except OSError:
+            pass
+        for env_key, fallback in (
+            ("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            ("ProgramFiles", r"C:\Program Files"),
+        ):
+            base = os.environ.get(env_key) or fallback
+            candidates.append(Path(base) / "Steam" / "logs" / "webhelper.txt")
+    else:
+        home = Path.home()
+        candidates.extend(
+            (
+                home / ".local" / "share" / "Steam" / "logs" / "webhelper.txt",
+                home / ".steam" / "steam" / "logs" / "webhelper.txt",
+                home / ".steam" / "root" / "logs" / "webhelper.txt",
+                home
+                / ".var"
+                / "app"
+                / "com.valvesoftware.Steam"
+                / ".local"
+                / "share"
+                / "Steam"
+                / "logs"
+                / "webhelper.txt",
+            )
+        )
+
+    best_path: Path | None = None
+    best_mtime = -1.0
+    seen: set[Path] = set()
+    for path in candidates:
+        try:
+            resolved = path.resolve()
+            if resolved in seen or not resolved.is_file():
+                continue
+            seen.add(resolved)
+            mtime = resolved.stat().st_mtime
+            if mtime > best_mtime:
+                best_mtime = mtime
+                best_path = resolved
+        except OSError:
+            continue
+    return best_path
+
+
+class SteamOverlayTracker:
+    """Tracks Steam In-Game Overlay visibility from Steam's CEF webhelper.txt log.
+
+    Dead by Daylight hardcodes a Wwise mute on Steamworks GameOverlayActivated_t
+    even when MuteOnFocusLost=False, muting audio on both Shift+Tab and in-lobby
+    Steam profile views. Tailing desktopoverlay_uid WasHidden 0/1 lines lets the
+    silence gate pause cleanly without touching the game process.
+    """
+
+    def __init__(self, log_path: Path | None = None, *, auto_discover: bool = True) -> None:
+        self._explicit_path = log_path
+        self._auto_discover = auto_discover
+        self._log_path: Path | None = log_path
+        self._last_discover: float = -10.0
+        self._inode: int | None = None
+        self._offset: int = 0
+        self._partial: str = ""
+        self._open_uids: set[str] = set()
+        self._opened_at: float = 0.0
+        self._unmute_grace_until: float = 0.0
+
+    def notify_active_audio(self, now: float | None = None) -> None:
+        ts = time.monotonic() if now is None else now
+        self._unmute_grace_until = 0.0
+        if self._open_uids and (ts - self._opened_at) >= STEAM_OVERLAY_ACTIVE_AUDIO_RESET_SEC:
+            self._open_uids.clear()
+
+    def is_active(self, now: float | None = None) -> bool:
+        ts = time.monotonic() if now is None else now
+        self._poll(ts)
+        return bool(self._open_uids) or ts < self._unmute_grace_until
+
+    def _resolve_path(self, ts: float) -> Path | None:
+        if self._explicit_path is not None:
+            return self._explicit_path if self._explicit_path.is_file() else None
+        if self._log_path is not None and self._log_path.is_file():
+            return self._log_path
+        if not self._auto_discover or (ts - self._last_discover) < 5.0:
+            return None
+        self._last_discover = ts
+        self._log_path = default_steam_webhelper_log()
+        return self._log_path
+
+    def _poll(self, ts: float) -> None:
+        path = self._resolve_path(ts)
+        if path is None:
+            return
+        try:
+            st = path.stat()
+        except OSError:
+            return
+
+        seeding = self._inode is None
+        if seeding:
+            start = max(0, st.st_size - STEAM_OVERLAY_SEED_BYTES)
+            self._inode = st.st_ino
+            self._offset = start
+            self._partial = ""
+        elif st.st_ino != self._inode or st.st_size < self._offset:
+            # Rotated to webhelper.previous.txt: keep _open_uids across rotation.
+            self._inode = st.st_ino
+            self._offset = 0
+            self._partial = ""
+
+        if st.st_size <= self._offset:
+            return
+
+        drop_first_partial = seeding and self._offset > 0
+        if (st.st_size - self._offset) > STEAM_OVERLAY_MAX_READ_BYTES:
+            self._offset = max(0, st.st_size - STEAM_OVERLAY_SEED_BYTES)
+            self._partial = ""
+            drop_first_partial = True
+
+        try:
+            with path.open("rb") as fh:
+                fh.seek(self._offset)
+                raw = fh.read(st.st_size - self._offset)
+        except OSError:
+            return
+
+        self._offset += len(raw)
+        text = self._partial + raw.decode("utf-8", errors="replace")
+        if drop_first_partial:
+            nl = text.find("\n")
+            if nl == -1:
+                self._partial = ""
+                return
+            text = text[nl + 1 :]
+
+        if "\n" not in text:
+            self._partial = text[-4096:]
+            return
+
+        lines = text.split("\n")
+        self._partial = lines.pop()
+        for line in lines:
+            if "desktopoverlay_uid" not in line:
+                continue
+            if _STEAM_CREATE_RE.search(line):
+                self._open_uids.clear()
+                continue
+            vis = _STEAM_VIS_RE.search(line)
+            if vis is None:
+                continue
+            uid, hidden, w_str, h_str = vis.groups()
+            if hidden == "0":
+                if int(w_str) > 0 and int(h_str) > 0:
+                    self._open_uids.add(uid)
+                    self._opened_at = ts
+                    self._unmute_grace_until = 0.0
+            else:
+                was_open = bool(self._open_uids)
+                self._open_uids.discard(uid)
+                if was_open and not self._open_uids and not seeding:
+                    self._unmute_grace_until = ts + STEAM_OVERLAY_UNMUTE_GRACE_SEC
 
 
 @dataclass(frozen=True)
@@ -247,6 +438,7 @@ class AutoRecordEngine:
         self.pending_phase: str | None = None
         self.missing_game_sec: float = 0.0
         self.manual_stop_cooldown: bool = False
+        self._ignoring_silence: bool = False
 
     def pop_phase(self) -> str | None:
         phase = self.pending_phase
@@ -262,6 +454,7 @@ class AutoRecordEngine:
         self.in_trial = False
         self.missing_game_sec = 0.0
         self.manual_stop_cooldown = not started
+        self._ignoring_silence = False
 
     def _reset_after_stop(self) -> None:
         self.seen_game_audio_sec = 0.0
@@ -273,6 +466,7 @@ class AutoRecordEngine:
         self.in_trial = False
         self.missing_game_sec = 0.0
         self.manual_stop_cooldown = False
+        self._ignoring_silence = False
 
     def step(
         self,
@@ -301,6 +495,7 @@ class AutoRecordEngine:
         self.missing_game_sec = 0.0
 
         if dbfs > ACTIVE_DB:
+            self._ignoring_silence = False
             self.seen_game_audio_sec += dt
             self.silence_sec = 0.0
             self.manual_stop_cooldown = False
@@ -320,7 +515,11 @@ class AutoRecordEngine:
 
         if dbfs < SILENCE_DB:
             if ignore_silence:
+                if not self._ignoring_silence and self.silence_sec < PRELOBBY_START_SEC:
+                    self.silence_sec = 0.0
+                self._ignoring_silence = True
                 return None
+            self._ignoring_silence = False
             self.silence_sec += dt
 
             if recording and self.stop_armed and self.silence_sec >= UNLOAD_STOP_SEC:
@@ -550,6 +749,7 @@ class AudioAutoMonitor:
         self._hint_until: float = 0.0
         self._connected: bool = False
         self._unfocused_has_audio: bool = False
+        self._steam_overlay = SteamOverlayTracker()
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -750,16 +950,19 @@ class AudioAutoMonitor:
                         max_db = max(max_db, rms_dbfs_s16le(bytes(buf)))
                     buf.clear()
 
+                t_now = time.monotonic()
+                if max_db > ACTIVE_DB:
+                    self._steam_overlay.notify_active_audio(t_now)
+
                 # Learn automatically whether DBD plays audio while unfocused.
                 if not self._unfocused_has_audio and max_db > ACTIVE_DB:
-                    t_now = time.monotonic()
                     if t_now - last_focus_probe >= 2.0:
                         last_focus_probe = t_now
                         if not is_dbd_focused():
                             self._unfocused_has_audio = True
 
-                ignore_silence = False
-                if max_db < SILENCE_DB and not self._unfocused_has_audio:
+                ignore_silence = self._steam_overlay.is_active(t_now)
+                if not ignore_silence and max_db < SILENCE_DB and not self._unfocused_has_audio:
                     if not is_dbd_focused():
                         ignore_silence = True
 

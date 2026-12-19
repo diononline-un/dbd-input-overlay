@@ -6,6 +6,7 @@ from pathlib import Path
 from dbd_overlay.recorder import (
     AutoRecordEngine,
     RecordState,
+    SteamOverlayTracker,
     count_queued_uploads,
     format_clock,
     rms_dbfs_s16le,
@@ -213,6 +214,166 @@ class RecorderTests(unittest.TestCase):
             if ph is not None:
                 phases.append(ph)
         self.assertEqual(phases, ["lobby_return"])
+
+    def test_steam_overlay_tracker_parses_webhelper_open_close_rotation_and_heal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "webhelper.txt"
+            log.write_text(
+                "[2026-12-19 16:26:05] SP Shared JS Context-'SharedJSCo': "
+                "CreatingPopup name:desktopoverlay_uid795002 browser:1835011\n"
+                "[2026-12-19 16:26:05] desktopoverlay_uid795002-'SP Overlay': WasHidden 0: (0, 0) 0x0\n"
+                "[2026-12-19 16:26:06] desktopoverlay_uid795002-'SP Overlay': WasHidden 1: (0, 0) 2560x1440\n",
+                encoding="utf-8",
+            )
+            tracker = SteamOverlayTracker(log, auto_discover=False)
+            self.assertFalse(tracker.is_active(now=10.0))
+
+            # Shift+Tab or clicking "View Profile" in lobby opens SP Overlay at full resolution.
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "[2026-12-19 16:49:31] desktopoverlay_uid795002-'SP Overlay': "
+                    "WasHidden 0: (0, 0) 2560x1440\n"
+                )
+            self.assertTrue(tracker.is_active(now=20.0))
+            # Brief residual fade-out audio within first 2.0s does not clear overlay state.
+            tracker.notify_active_audio(now=20.25)
+            self.assertTrue(tracker.is_active(now=20.5))
+
+            # Log rotation while overlay is open keeps _open_uids intact until WasHidden 1 arrives.
+            rotated = Path(tmp) / "webhelper.new"
+            rotated.write_text("[2026-12-19 16:49:34] OverlayTab10-'Steam Comm': STARTUP LoadEnd\n", encoding="utf-8")
+            rotated.replace(log)
+            self.assertTrue(tracker.is_active(now=23.0))
+
+            # Closing Steam Overlay holds a 0.75s Wwise unmute grace, cleared early if audio returns.
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "[2026-12-19 16:49:36] desktopoverlay_uid795002-'SP Overlay': "
+                    "WasHidden 1: (0, 0) 2560x1440\n"
+                )
+            self.assertTrue(tracker.is_active(now=25.0))
+            self.assertTrue(tracker.is_active(now=25.5))
+            self.assertFalse(tracker.is_active(now=25.8))
+
+            # Crash self-heal: if gameoverlayui dies while open, active DBD audio >= 2.0s clears it.
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "[2026-12-19 16:50:00] desktopoverlay_uid795002-'SP Overlay': "
+                    "WasHidden 0: (0, 0) 2560x1440\n"
+                )
+            self.assertTrue(tracker.is_active(now=40.0))
+            tracker.notify_active_audio(now=42.5)
+            self.assertFalse(tracker.is_active(now=42.5))
+
+    def test_steam_overlay_mutes_neither_false_start_nor_false_stop_recording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "webhelper.txt"
+            log.write_text("", encoding="utf-8")
+            tracker = SteamOverlayTracker(log, auto_discover=False)
+            eng = AutoRecordEngine()
+            now = 0.0
+            recording = False
+
+            def tick(dbfs: float) -> str | None:
+                nonlocal now
+                now += 0.25
+                if dbfs > -55.0:
+                    tracker.notify_active_audio(now)
+                return eng.step(
+                    dbfs,
+                    0.25,
+                    recording=recording,
+                    ignore_silence=tracker.is_active(now),
+                    start_mode="prelobby",
+                )
+
+            # 1. Main menu audio (4.0s), then 4 rapid Steam profile checks in a row,
+            #    including a 1-tick (0.25s) Wwise mute before webhelper.txt flushes WasHidden 0.
+            for _ in range(16):
+                self.assertIsNone(tick(-38.0))
+            for _ in range(4):
+                self.assertIsNone(tick(-96.0))  # 0.25s pre-flush mute race
+                with log.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        "[2026-12-19 16:40:00] desktopoverlay_uid795002-'SP Overlay': "
+                        "WasHidden 0: (0, 0) 2560x1440\n"
+                    )
+                for _ in range(20):  # 5.0s viewing profile while muted
+                    self.assertIsNone(tick(-96.0))
+                with log.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        "[2026-12-19 16:40:05] desktopoverlay_uid795002-'SP Overlay': "
+                        "WasHidden 1: (0, 0) 2560x1440\n"
+                    )
+                self.assertIsNone(tick(-96.0))  # 0.25s post-close Wwise unmute lag
+            self.assertEqual(eng.silence_sec, 0.0)
+            self.assertFalse(recording)
+
+            # 2. Real 1.5s pre-lobby join silence starts recording cleanly.
+            for _ in range(4):
+                self.assertIsNone(tick(-38.0))
+            started = False
+            for _ in range(6):
+                if tick(-96.0) == "start":
+                    recording = True
+                    started = True
+            self.assertTrue(started)
+
+            # 3. Match loadscreen (20s), with Shift+Tab opened 8s into loadscreen:
+            #    preserves loadscreen progress and still emits trial_spawn on first game audio!
+            for _ in range(8):
+                self.assertIsNone(tick(-36.0))
+            for _ in range(32):  # 8.0s silent loadscreen -> passed_loadscreen=True
+                self.assertIsNone(tick(-96.0))
+            self.assertTrue(eng.passed_loadscreen)
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "[2026-12-19 16:42:00] desktopoverlay_uid795002-'SP Overlay': "
+                    "WasHidden 0: (0, 0) 2560x1440\n"
+                )
+            for _ in range(24):  # 6.0s Shift+Tab during loadscreen
+                self.assertIsNone(tick(-96.0))
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "[2026-12-19 16:42:06] desktopoverlay_uid795002-'SP Overlay': "
+                    "WasHidden 1: (0, 0) 2560x1440\n"
+                )
+            self.assertIsNone(tick(-30.0))
+            self.assertEqual(eng.pop_phase(), "trial_spawn")
+
+            # 4. Active trial + Endgame Scoreboard arms stop (>= 20s), then 10s profile inspection
+            #    in Endgame Scoreboard (16:49:31 reproduction) MUST NOT stop recording!
+            for _ in range(90):
+                self.assertIsNone(tick(-28.0))
+            self.assertTrue(eng.stop_armed)
+
+            self.assertIsNone(tick(-96.0))  # 0.25s pre-flush mute
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "[2026-12-19 16:49:31] desktopoverlay_uid795002-'SP Overlay': "
+                    "WasHidden 0: (0, 0) 2560x1440\n"
+                )
+            for _ in range(40):  # 10.0s inspecting profiles in Endgame Scoreboard
+                self.assertIsNone(tick(-96.0))
+                self.assertIsNone(eng.pop_phase())
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "[2026-12-19 16:49:41] desktopoverlay_uid795002-'SP Overlay': "
+                    "WasHidden 1: (0, 0) 2560x1440\n"
+                )
+            self.assertIsNone(tick(-96.0))  # 0.25s unmute lag
+            for _ in range(12):  # Back in Endgame Scoreboard audio
+                self.assertIsNone(tick(-35.0))
+            self.assertTrue(recording)
+
+            # 5. Leaving Endgame Scoreboard (2.75s real unload silence) cleanly auto-stops!
+            stopped = False
+            for _ in range(11):
+                if tick(-96.0) == "stop":
+                    recording = False
+                    stopped = True
+            self.assertTrue(stopped)
+            self.assertEqual(eng.pop_phase(), "lobby_return")
 
 
 if __name__ == "__main__":
