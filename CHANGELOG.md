@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.1 (2026-12-20) — Possible Exit Gate Perimeter Spawn Ticks Across All 59 Map Variants
+- **Accurate Procedural & Fixed Exit Gate Spawns (`maps_callouts.json`):** Replaced arbitrary 3/9 o'clock placeholder gate markers on procedural maps with all valid perimeter `Escape`-tile spawn slots across all 46 maps and 59 variants (respecting corner clearances, `>= 4 T` wall lengths, flush Main/Shack obstructions, and Azarov's North/South zone split), while pinning the 5 fixed-gate indoor maps (*Midwich*, *The Game* Upper, *Hawkins*, *RPD East Wing*, *RPD West Wing*) to their exact 2 permanent doors
+- **Clean Green Perimeter Border Ticks (`MapCalloutRenderer`):** Rendered Exit Gate spawn slots as sharp `0 px` `--good` (`#4fd08a`) border bars flush along the outer perimeter wall instead of numbered badges
+
 ## v0.6.0 (2026-12-20) — Rebrand to Entity Tracker HUD (`entity-tracker-hud`) & Tactical Clairvoyance Sigil
 - **Entity Tracker HUD Rebrand (`entity-tracker-hud`):** Renamed repository, package, Linux `.desktop` launcher, and primary CLI entrypoint from `dbd-input-overlay` to **`Entity Tracker HUD` (`entity-tracker-hud`)**, keeping `dbd-input-overlay` as a compatibility CLI shim
 - **Tactical Clairvoyance × Entity Tracker Logo:** Added sharp `0 px` vector sigil (`dbd_overlay/data/logo.svg`, `docs/logo.svg`, multi-size Windows `icon.ico`, Linux hicolor desktop icons, and live Cairo `draw_hud_sigil` rendering in Callout Map headers and Settings topbar) combining the Entity Tracker hexagon containment ring, `12/3/6/9` Comp-Clock cardinal ticks, angular Clairvoyance eye contour, and `--blood` (`#ff334b`) diamond iris with vertical Entity slit pupil

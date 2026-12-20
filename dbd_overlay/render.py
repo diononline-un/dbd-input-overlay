@@ -1437,6 +1437,85 @@ class MapCalloutRenderer:
             return callouts[best_idx]
         return None
 
+    @staticmethod
+    def _gate_wall_vectors(
+        outline: tuple[tuple[float, float], ...],
+        gx: float,
+        gy: float,
+    ) -> tuple[float, float, float, float]:
+        """Return unit wall tangent (tx, ty) and outward normal (nx, ny) for a perimeter gate."""
+        n = len(outline)
+        if n < 3:
+            return (0.0, 1.0, -1.0, 0.0)
+
+        signed_area2 = 0.0
+        for i in range(n):
+            x1, y1 = outline[i]
+            x2, y2 = outline[(i + 1) % n]
+            signed_area2 += x1 * y2 - x2 * y1
+        # In screen coords (x right, y down), signed_area2 > 0 => clockwise => outward normal is (ty, -tx)
+        cw = signed_area2 >= 0.0
+
+        best_d = 1e9
+        tx, ty = 0.0, 1.0
+        for i in range(n):
+            ax, ay = outline[i]
+            bx, by = outline[(i + 1) % n]
+            dx, dy = bx - ax, by - ay
+            l2 = dx * dx + dy * dy
+            if l2 < 1e-10:
+                continue
+            t = max(0.0, min(1.0, ((gx - ax) * dx + (gy - ay) * dy) / l2))
+            dist = math.hypot(gx - (ax + t * dx), gy - (ay + t * dy))
+            if dist < best_d:
+                best_d = dist
+                seg_l = math.sqrt(l2)
+                tx, ty = dx / seg_l, dy / seg_l
+
+        nx, ny = (ty, -tx) if cw else (-ty, tx)
+        return (tx, ty, nx, ny)
+
+    def _draw_gate_tick(
+        self,
+        cr: cairo.Context,
+        outline: tuple[tuple[float, float], ...],
+        st: StructureDef,
+        ax: float,
+        ay: float,
+        aw: float,
+        ah: float,
+    ) -> None:
+        if st.pos is not None:
+            gnx, gny = st.pos[0], st.pos[1]
+        elif st.rect is not None:
+            gnx = st.rect[0] + st.rect[2] / 2.0
+            gny = st.rect[1] + st.rect[3] / 2.0
+        else:
+            return
+
+        tx, ty, nx, ny = self._gate_wall_vectors(outline, gnx, gny)
+        px = ax + gnx * aw + nx * 0.9
+        py = ay + gny * ah + ny * 0.9
+        half_len = 5.2 if aw >= 165.0 else 4.4
+
+        cr.save()
+        cr.set_line_cap(cairo.LINE_CAP_BUTT)
+
+        # Sharp 0px obsidian wall-cut backing
+        cr.set_source_rgba(*_ET_BG, 0.98)
+        cr.set_line_width(5.0)
+        cr.move_to(px - tx * (half_len + 1.1), py - ty * (half_len + 1.1))
+        cr.line_to(px + tx * (half_len + 1.1), py + ty * (half_len + 1.1))
+        cr.stroke()
+
+        # Crisp --good (#4fd08a) perimeter Exit Gate spawn tick (Randstrich)
+        cr.set_source_rgba(*_ET_GOOD, 0.98)
+        cr.set_line_width(3.0)
+        cr.move_to(px - tx * half_len, py - ty * half_len)
+        cr.line_to(px + tx * half_len, py + ty * half_len)
+        cr.stroke()
+        cr.restore()
+
     def _draw_floor_dial(
         self,
         cr: cairo.Context,
@@ -1595,22 +1674,20 @@ class MapCalloutRenderer:
                 arena_h,
             )
         for st in gates:
-            self._draw_structure(
+            self._draw_gate_tick(
                 cr,
+                floor.outline,
                 st,
-                floor.callouts,
-                used_callouts,
-                placed_pills,
                 arena_x,
                 arena_y,
                 arena_w,
                 arena_h,
             )
 
-        # 4. Structureless role callouts (e.g. indoor upper-floor Main rooms) render as compact
+        # 4. Structureless Main/Shack callouts (e.g. indoor upper-floor Main rooms) render as compact
         #    colored clock badges, while written "{clock} · {short}" pills are exclusively landmarks & stairs.
         for idx, co in enumerate(floor.callouts):
-            if co.role in ("main", "shack", "gate") and idx not in used_callouts:
+            if co.role in ("main", "shack") and idx not in used_callouts:
                 self._draw_compact_role_pin(cr, co, arena_x, arena_y, arena_w, arena_h, placed_pills)
 
         for co in floor.callouts:
@@ -1633,45 +1710,6 @@ class MapCalloutRenderer:
         ah: float,
     ) -> None:
         if st.kind == "gate":
-            if st.pos is not None:
-                gnx, gny = st.pos[0], st.pos[1]
-            elif st.rect is not None:
-                gnx = st.rect[0] + st.rect[2] / 2.0
-                gny = st.rect[1] + st.rect[3] / 2.0
-            else:
-                return
-
-            matched = self._take_nearest_callout(
-                callouts, "gate", (gnx, gny), used_callouts, 0.40
-            )
-            gx = ax + gnx * aw
-            gy = ay + gny * ah
-
-            gate_txt = str(matched.clock) if matched is not None else (st.label or "G")
-            gw = 14.0 if len(gate_txt) >= 2 else 11.5
-            gh = 11.5
-            bx = gx - gw / 2.0
-            by = gy - gh / 2.0
-            placed_pills.append((bx, by, gw, gh))
-            cr.rectangle(bx, by, gw, gh)
-            cr.set_source_rgba(*_ET_BG, 0.96)
-            cr.fill_preserve()
-            cr.set_source_rgba(*_ET_GOOD, 0.22)
-            cr.fill_preserve()
-            cr.set_source_rgba(*_ET_GOOD, 0.95)
-            cr.set_line_width(1.15)
-            cr.stroke()
-            _draw_layout_text(
-                cr,
-                gate_txt,
-                gx,
-                gy + 0.1,
-                6.4,
-                (*_ET_GOOD, 1.0),
-                font_family=self.config.font,
-                bold=True,
-                tabular=True,
-            )
             return
 
         if st.rect is None:

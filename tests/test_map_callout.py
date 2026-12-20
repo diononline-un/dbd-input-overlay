@@ -349,7 +349,7 @@ class MapCalloutTests(unittest.TestCase):
                                 assert g2.pos is not None
                                 self.assertGreaterEqual(
                                     math.hypot(g.pos[0] - g2.pos[0], g.pos[1] - g2.pos[1]),
-                                    0.15,
+                                    0.10,
                                     f"{variant.id}/{fl.id}: duplicate stacked gates",
                                 )
 
