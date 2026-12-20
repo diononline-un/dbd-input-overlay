@@ -1305,6 +1305,28 @@ class MapCalloutRenderer:
         cr.line_to(self.layout.card_width - 0.5, rect.y + rect.h)
         cr.stroke()
 
+    @staticmethod
+    def _take_nearest_callout(
+        callouts: tuple[CalloutDef, ...],
+        role: str,
+        point: tuple[float, float],
+        used: set[int],
+        max_distance: float,
+    ) -> CalloutDef | None:
+        best_idx: int | None = None
+        best_dist = max_distance
+        for idx, co in enumerate(callouts):
+            if co.role != role or idx in used:
+                continue
+            dist = math.hypot(co.x - point[0], co.y - point[1])
+            if dist < best_dist:
+                best_idx = idx
+                best_dist = dist
+        if best_idx is not None:
+            used.add(best_idx)
+            return callouts[best_idx]
+        return None
+
     def _draw_floor_dial(
         self,
         cr: cairo.Context,
@@ -1313,9 +1335,6 @@ class MapCalloutRenderer:
         *,
         show_floor_tag: bool,
     ) -> None:
-        snap = self.snapshot
-        aspect_w, aspect_h = snap.variant.aspect if snap.variant else (1.0, 1.0)
-
         # Sharp 0 px --bg (#09090b) floor stage frame
         cr.rectangle(box.x, box.y, box.w, box.h)
         cr.set_source_rgba(*_ET_BG, 0.86)
@@ -1324,16 +1343,12 @@ class MapCalloutRenderer:
         cr.set_line_width(1.0)
         cr.stroke()
 
-        ring_pad = 14.0
-        avail_w = max(40.0, box.w - ring_pad * 2.0)
-        avail_h = max(40.0, box.h - ring_pad * 2.0)
-        ratio = aspect_w / max(0.1, aspect_h)
-        if avail_w / avail_h > ratio:
-            arena_h = avail_h
-            arena_w = arena_h * ratio
-        else:
-            arena_w = avail_w
-            arena_h = arena_w / ratio
+        # Map [0..1, 0..1] onto a 1:1 square arena matching CalloutMapSvg.jsx boxS x boxS
+        # (map aspect ratios are already baked into normalized outline coordinates in v1.0).
+        ring_pad = 10.0
+        arena_s = max(40.0, min(box.w, box.h) - ring_pad * 2.0)
+        arena_w = arena_s
+        arena_h = arena_s
 
         arena_x = box.x + (box.w - arena_w) / 2.0
         arena_y = box.y + (box.h - arena_h) / 2.0
@@ -1341,8 +1356,8 @@ class MapCalloutRenderer:
         cy = arena_y + arena_h / 2.0
 
         # 1. Clock dial ring around the map arena (12 fixed at top in --blood!)
-        rx_ring = arena_w / 2.0 + 7.4
-        ry_ring = arena_h / 2.0 + 7.4
+        rx_ring = arena_w / 2.0 + 3.2
+        ry_ring = arena_h / 2.0 + 3.2
         for hour in range(1, 13):
             theta = math.radians((hour % 12) * 30.0)
             dx = math.sin(theta)
@@ -1384,24 +1399,28 @@ class MapCalloutRenderer:
                     tabular=True,
                 )
 
-        # 2. Playable floor perimeter (--panel #111114 fill + --border-strong 1.3px stroke)
+        # 2. Playable floor perimeter (--panel #111114 fill + --border-strong sharp miter stroke)
         if len(floor.outline) >= 3:
-            cr.new_path()
-            for idx, (ox, oy) in enumerate(floor.outline):
-                px = arena_x + ox * arena_w
-                py = arena_y + oy * arena_h
-                if idx == 0:
-                    cr.move_to(px, py)
-                else:
-                    cr.line_to(px, py)
-            cr.close_path()
-            cr.set_source_rgba(*_ET_PANEL, 0.92)
+            def _trace_outline() -> None:
+                cr.new_path()
+                for idx, (ox, oy) in enumerate(floor.outline):
+                    px = arena_x + ox * arena_w
+                    py = arena_y + oy * arena_h
+                    if idx == 0:
+                        cr.move_to(px, py)
+                    else:
+                        cr.line_to(px, py)
+                cr.close_path()
+
+            _trace_outline()
+            cr.set_source_rgba(*_ET_PANEL, 0.94)
             cr.fill_preserve()
 
             # Dashed internal 12-6 & 9-3 quadrant crosshairs clipped to floor outline
+            # (Note: Cairo save/restore does not preserve the current path across stroke())
             cr.save()
-            cr.clip_preserve()
-            cr.set_source_rgba(*_ET_BORDER, 0.80)
+            cr.clip()
+            cr.set_source_rgba(*_ET_BORDER, 0.85)
             cr.set_line_width(0.8)
             cr.set_dash([2.5, 3.5])
             cr.move_to(cx, arena_y)
@@ -1409,12 +1428,15 @@ class MapCalloutRenderer:
             cr.move_to(arena_x, cy)
             cr.line_to(arena_x + arena_w, cy)
             cr.stroke()
-            cr.set_dash([])
             cr.restore()
 
-            cr.set_source_rgba(*_ET_BORDER_STR, 0.92)
-            cr.set_line_width(1.3)
+            cr.save()
+            cr.set_line_join(cairo.LINE_JOIN_MITER)
+            _trace_outline()
+            cr.set_source_rgba(*_ET_BORDER_STR, 0.95)
+            cr.set_line_width(1.45)
             cr.stroke()
+            cr.restore()
 
         if show_floor_tag and floor.label:
             tw, _ = _measure_layout_text(
@@ -1444,25 +1466,45 @@ class MapCalloutRenderer:
             )
 
         # 3. Color-coded POI structures (Main = --blood, Shack = --survivor + window/pallet, Gate = --good).
-        #    Collect callout indices already represented by color-coded Main/Shack/Gate structures
-        #    so only smaller orientation landmarks & stairs need spelled-out text pills!
-        suppressed_callouts: set[int] = set()
-        for st in floor.structures:
+        #    Match each role callout 1-to-1 by nearest distance (matching CalloutMapSvg.jsx takeNearestCallout).
+        used_callouts: set[int] = set()
+        placed_pills: list[tuple[float, float, float, float]] = []
+        zones = [st for st in floor.structures if st.kind != "gate"]
+        gates = [st for st in floor.structures if st.kind == "gate"]
+
+        for st in zones:
             self._draw_structure(
                 cr,
                 st,
                 floor.callouts,
-                suppressed_callouts,
+                used_callouts,
+                placed_pills,
+                arena_x,
+                arena_y,
+                arena_w,
+                arena_h,
+            )
+        for st in gates:
+            self._draw_structure(
+                cr,
+                st,
+                floor.callouts,
+                used_callouts,
+                placed_pills,
                 arena_x,
                 arena_y,
                 arena_w,
                 arena_h,
             )
 
-        # 4. Orientation landmark & stairs pins ({clock} · {short}) with leader lines when nudged
-        placed_pills: list[tuple[float, float, float, float]] = []
+        # 4. Structureless role callouts (e.g. indoor upper-floor Main rooms) render as compact
+        #    colored clock badges, while written "{clock} · {short}" pills are exclusively landmarks & stairs.
         for idx, co in enumerate(floor.callouts):
-            if idx in suppressed_callouts:
+            if co.role in ("main", "shack", "gate") and idx not in used_callouts:
+                self._draw_compact_role_pin(cr, co, arena_x, arena_y, arena_w, arena_h, placed_pills)
+
+        for co in floor.callouts:
+            if co.role not in ("landmark", "stairs"):
                 continue
             self._draw_callout_pin(
                 cr, co, arena_x, arena_y, arena_w, arena_h, placed_pills
@@ -1473,7 +1515,8 @@ class MapCalloutRenderer:
         cr: cairo.Context,
         st: StructureDef,
         callouts: tuple[CalloutDef, ...],
-        suppressed_callouts: set[int],
+        used_callouts: set[int],
+        placed_pills: list[tuple[float, float, float, float]],
         ax: float,
         ay: float,
         aw: float,
@@ -1488,25 +1531,19 @@ class MapCalloutRenderer:
             else:
                 return
 
-            gate_clock: int | None = None
-            for idx, co in enumerate(callouts):
-                if co.role == "gate" and math.hypot(co.x - gnx, co.y - gny) < 0.16:
-                    suppressed_callouts.add(idx)
-                    if gate_clock is None:
-                        gate_clock = co.clock
-
+            matched = self._take_nearest_callout(
+                callouts, "gate", (gnx, gny), used_callouts, 0.40
+            )
             gx = ax + gnx * aw
             gy = ay + gny * ah
-            odx, ody = gnx - 0.5, gny - 0.5
-            omag = math.hypot(odx, ody)
-            if omag > 1e-4:
-                gx += (odx / omag) * 4.0
-                gy += (ody / omag) * 4.0
 
-            gate_txt = str(gate_clock) if gate_clock is not None else (st.label or "G")
+            gate_txt = str(matched.clock) if matched is not None else (st.label or "G")
             gw = 14.0 if len(gate_txt) >= 2 else 11.5
             gh = 11.5
-            cr.rectangle(gx - gw / 2.0, gy - gh / 2.0, gw, gh)
+            bx = gx - gw / 2.0
+            by = gy - gh / 2.0
+            placed_pills.append((bx, by, gw, gh))
+            cr.rectangle(bx, by, gw, gh)
             cr.set_source_rgba(*_ET_BG, 0.96)
             cr.fill_preserve()
             cr.set_source_rgba(*_ET_GOOD, 0.22)
@@ -1539,15 +1576,11 @@ class MapCalloutRenderer:
 
         matched_clock: int | None = None
         if st.kind in ("main", "shack"):
-            for idx, co in enumerate(callouts):
-                inside = (
-                    (st.rect[0] - 0.04) <= co.x <= (st.rect[0] + st.rect[2] + 0.04)
-                    and (st.rect[1] - 0.04) <= co.y <= (st.rect[1] + st.rect[3] + 0.04)
-                )
-                if co.role == st.kind or (inside and math.hypot(co.x - scx, co.y - scy) < 0.12):
-                    suppressed_callouts.add(idx)
-                    if matched_clock is None:
-                        matched_clock = co.clock
+            matched = self._take_nearest_callout(
+                callouts, st.kind, (scx, scy), used_callouts, 0.32
+            )
+            if matched is not None:
+                matched_clock = matched.clock
 
         if st.kind == "main":
             cr.rectangle(rx, ry, rw, rh)
@@ -1558,6 +1591,7 @@ class MapCalloutRenderer:
             cr.stroke()
             badge_txt = str(matched_clock) if matched_clock is not None else ""
             if badge_txt:
+                placed_pills.append((rx + rw / 2.0 - 7.5, ry + rh / 2.0 - 5.5, 15.0, 11.0))
                 _draw_layout_text(
                     cr,
                     badge_txt,
@@ -1585,7 +1619,8 @@ class MapCalloutRenderer:
                 self._draw_wall_marker(
                     cr, rx, ry, rw, rh, st.pallet, is_window=False
                 )
-            if matched_clock is not None and rw >= 16.0 and rh >= 12.0:
+            if matched_clock is not None and rw >= 14.0 and rh >= 11.0:
+                placed_pills.append((rx + rw / 2.0 - 7.0, ry + rh / 2.0 - 5.0, 14.0, 10.0))
                 _draw_layout_text(
                     cr,
                     str(matched_clock),
@@ -1609,8 +1644,8 @@ class MapCalloutRenderer:
             cr.stroke()
             cr.set_dash([])
             has_center_callout = any(
-                idx not in suppressed_callouts and math.hypot(co.x - scx, co.y - scy) < 0.085
-                for idx, co in enumerate(callouts)
+                math.hypot(co.x - scx, co.y - scy) < 0.18
+                for co in callouts
             )
             if not has_center_callout and st.label and rw >= 26.0:
                 _draw_layout_text(
@@ -1624,6 +1659,45 @@ class MapCalloutRenderer:
                     bold=True,
                     max_width=rw - 3.0,
                 )
+
+    def _draw_compact_role_pin(
+        self,
+        cr: cairo.Context,
+        co: CalloutDef,
+        ax: float,
+        ay: float,
+        aw: float,
+        ah: float,
+        placed_pills: list[tuple[float, float, float, float]],
+    ) -> None:
+        px = ax + co.x * aw
+        py = ay + co.y * ah
+        rgb = _role_rgb(co.role)
+        txt = str(co.clock)
+        bw = 14.0 if len(txt) >= 2 else 11.5
+        bh = 11.5
+        bx = px - bw / 2.0
+        by = py - bh / 2.0
+        placed_pills.append((bx, by, bw, bh))
+        cr.rectangle(bx, by, bw, bh)
+        cr.set_source_rgba(*_ET_BG, 0.96)
+        cr.fill_preserve()
+        cr.set_source_rgba(*rgb, 0.22)
+        cr.fill_preserve()
+        cr.set_source_rgba(*rgb, 0.95)
+        cr.set_line_width(1.15)
+        cr.stroke()
+        _draw_layout_text(
+            cr,
+            txt,
+            px,
+            py + 0.1,
+            6.5,
+            (*rgb, 1.0),
+            font_family=self.config.font,
+            bold=True,
+            tabular=True,
+        )
 
     @staticmethod
     def _draw_wall_marker(

@@ -1,5 +1,10 @@
+import math
 import unittest
 
+import cairo
+
+from dbd_overlay.config import Config
+from dbd_overlay.layout import build_map_layout
 from dbd_overlay.map_callout import (
     MapCalloutState,
     load_map_catalog,
@@ -8,6 +13,7 @@ from dbd_overlay.map_callout import (
     rotate_clock_180,
     transform_floor,
 )
+from dbd_overlay.render import MapCalloutRenderer
 
 
 def _sample_multi_realm_catalog():
@@ -295,6 +301,98 @@ class MapCalloutTests(unittest.TestCase):
         st.handle_picker_input("ESC", now=30.4)
         self.assertFalse(st.picker_open)
         self.assertEqual(st.snapshot(now=30.5).map_def.slug, "rpd-west-wing")  # type: ignore[union-attr]
+
+    def test_shipped_catalog_geometry_invariants_and_cairo_render_all_variants(self):
+        def point_segment_distance(
+            p: tuple[float, float], a: tuple[float, float], b: tuple[float, float]
+        ) -> float:
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            l2 = dx * dx + dy * dy
+            if l2 < 1e-12:
+                return math.hypot(p[0] - a[0], p[1] - a[1])
+            t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2))
+            return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+
+        cat = load_map_catalog()
+        self.assertEqual(len(cat.maps), 46)
+        self.assertEqual(sum(len(m.variants) for m in cat.maps), 59)
+
+        cfg = Config()
+        st = MapCalloutState(cat, include_custom_variants=True)
+
+        for r_idx, realm in enumerate(cat.realms):
+            for m_idx, map_def in enumerate(realm.maps):
+                for v_idx, variant in enumerate(map_def.variants):
+                    for fl in variant.floors:
+                        self.assertGreaterEqual(len(fl.outline), 3, variant.id)
+                        gates = [s for s in fl.structures if s.kind == "gate" and s.pos is not None]
+                        for i, g in enumerate(gates):
+                            assert g.pos is not None
+                            self.assertTrue(
+                                0.08 <= g.pos[0] <= 0.92 and 0.08 <= g.pos[1] <= 0.92,
+                                f"{variant.id}/{fl.id}: gate pos out of bounds",
+                            )
+                            dist_out = min(
+                                point_segment_distance(
+                                    g.pos,
+                                    fl.outline[k],
+                                    fl.outline[(k + 1) % len(fl.outline)],
+                                )
+                                for k in range(len(fl.outline))
+                            )
+                            self.assertLessEqual(
+                                dist_out,
+                                0.002,
+                                f"{variant.id}/{fl.id}: gate off outline ({dist_out})",
+                            )
+                            for g2 in gates[i + 1 :]:
+                                assert g2.pos is not None
+                                self.assertGreaterEqual(
+                                    math.hypot(g.pos[0] - g2.pos[0], g.pos[1] - g2.pos[1]),
+                                    0.15,
+                                    f"{variant.id}/{fl.id}: duplicate stacked gates",
+                                )
+
+                        for s in fl.structures:
+                            if s.rect is not None:
+                                x, y, w, h = s.rect
+                                self.assertTrue(
+                                    x >= 0.08 and y >= 0.08 and x + w <= 0.92 and y + h <= 0.92,
+                                    f"{variant.id}/{fl.id}: {s.kind} rect out of bounds",
+                                )
+
+                        for i, c in enumerate(fl.callouts):
+                            self.assertTrue(
+                                0.12 <= c.x <= 0.88 and 0.12 <= c.y <= 0.88,
+                                f"{variant.id}/{fl.id}: {c.label} callout out of bounds",
+                            )
+                            for c2 in fl.callouts[i + 1 :]:
+                                self.assertGreaterEqual(
+                                    math.hypot(c.x - c2.x, c.y - c2.y),
+                                    0.11999,
+                                    f"{variant.id}/{fl.id}: {c.label} too close to {c2.label}",
+                                )
+
+                    # Headless Cairo render verification (normal + 180° flip)
+                    st.select_map(r_idx, m_idx, v_idx)
+                    for flipped in (False, True):
+                        st.flipped_180 = flipped
+                        snap = st.snapshot(now=1.0)
+                        self.assertEqual(snap.mode, "active")
+                        layout = build_map_layout(
+                            mode=snap.mode,
+                            floor_count=len(snap.floors),
+                            picker_open=False,
+                            scale=1.0,
+                        )
+                        surf = cairo.ImageSurface(
+                            cairo.FORMAT_ARGB32,
+                            int(math.ceil(layout.window_width)),
+                            int(math.ceil(layout.window_height)),
+                        )
+                        cr = cairo.Context(surf)
+                        renderer = MapCalloutRenderer(snap, cfg, layout, 1.0)
+                        renderer.draw(None, cr, surf.get_width(), surf.get_height())
 
 
 if __name__ == "__main__":
