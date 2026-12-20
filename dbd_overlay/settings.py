@@ -257,23 +257,61 @@ class SettingsWindow:
             f"button.swatch-{index} {{ background-color: {color}; background-image: none; }}"
             for index, color in enumerate(SWATCHES)
         )
-        # Bound strictly to Entity Tracker DESIGN.md v1.4 tokens, spacing (4px scale),
-        # >=12px font floor, pill family (radius 999, 32px height), and :focus-visible ring.
+        # Bound strictly to Entity Tracker DESIGN.md v1.21 (Seamless Tiling Architecture):
+        # 0 px border-radius across all spaces, segments, controls, inputs, switches & swatches;
+        # flush 1 px --border (#26262c) seams; docked 2nd-row segment bar with 2 px --blood bar.
         css = (
             "window.et-window {"
             " background-color: #09090b;"
             " color: #dedee3;"
-            " border-radius: 14px;"
+            " border-radius: 0px;"
             " border: 1px solid #26262c;"
             "}"
             ".et-topbar {"
-            " background-color: #111114;"
+            " background-color: #0a0a0c;"
             " border-bottom: 1px solid #26262c;"
-            " border-radius: 14px 14px 0 0;"
-            " padding: 12px 16px;"
+            " border-radius: 0px;"
+            " padding: 10px 16px;"
             "}"
             ".et-brand {"
             " font-size: 13px; font-weight: 700; letter-spacing: 2px; color: #f7f7f9;"
+            "}"
+            ".et-brand-accent {"
+            " font-size: 13px; font-weight: 700; letter-spacing: 2px; color: #ff334b;"
+            "}"
+            ".et-dock-bar {"
+            " background-color: #111114;"
+            " border-bottom: 1px solid #26262c;"
+            " padding: 0px;"
+            "}"
+            "button.et-dock-seg {"
+            " min-height: 36px;"
+            " padding: 0 12px;"
+            " border-radius: 0px;"
+            " background-color: #111114;"
+            " background-image: none;"
+            " border: none;"
+            " border-right: 1px solid #26262c;"
+            " color: #dedee3;"
+            " font-size: 13px;"
+            " font-weight: 600;"
+            "}"
+            "button.et-dock-seg.is-last {"
+            " border-right: none;"
+            "}"
+            "button.et-dock-seg:hover {"
+            " background-color: #18181c;"
+            " color: #f7f7f9;"
+            "}"
+            "button.et-dock-seg:checked {"
+            " background-color: #3d1018;"
+            " color: #f7f7f9;"
+            " box-shadow: inset 0 -2px 0 #ff334b;"
+            "}"
+            ".et-head-band {"
+            " background-color: #111114;"
+            " border-bottom: 1px solid #26262c;"
+            " padding: 12px 16px;"
             "}"
             ".et-hub-h1 {"
             " font-size: 20px; font-weight: 800; color: #f7f7f9;"
@@ -296,37 +334,55 @@ class SettingsWindow:
             ".et-live-pill {"
             " background-color: #18181c;"
             " border: 1px solid #26262c;"
-            " border-radius: 999px;"
-            " padding: 4px 12px;"
+            " border-radius: 0px;"
+            " padding: 4px 10px;"
             " font-size: 12px;"
             " color: #9d9da9;"
             "}"
             ".et-live-pill.is-live {"
             " color: #dedee3;"
-            " border-color: rgba(79, 208, 138, 0.45);"
+            " border-color: rgba(79, 208, 138, 0.55);"
             "}"
-            ".et-card {"
+            ".et-space {"
             " background-color: #111114;"
-            " border: 1px solid #26262c;"
-            " border-radius: 10px;"
+            " border-bottom: 1px solid #26262c;"
+            " border-radius: 0px;"
+            " padding: 0px;"
+            "}"
+            ".et-space-head {"
+            " background-color: #18181c;"
+            " border-bottom: 1px solid #26262c;"
+            " padding: 8px 16px;"
+            "}"
+            ".et-space-body {"
             " padding: 12px 16px;"
+            "}"
+            ".et-tile-cell {"
+            " background-color: #18181c;"
+            " border: 1px solid #26262c;"
+            " border-radius: 0px;"
+            " padding: 0 8px 0 0;"
             "}"
             ".et-footer {"
             " border-top: 1px solid #26262c;"
-            " padding: 12px 16px;"
+            " padding: 10px 16px;"
             " background-color: #111114;"
-            " border-radius: 0 0 14px 14px;"
+            " border-radius: 0px;"
             "}"
             "button.et-pill {"
             " min-height: 32px;"
             " padding: 0 12px;"
-            " border-radius: 999px;"
+            " border-radius: 0px;"
             " background-color: #18181c;"
             " background-image: none;"
             " border: 1px solid #666670;"
             " color: #dedee3;"
             " font-size: 13px;"
             " font-weight: 600;"
+            "}"
+            "button.et-pill.is-tile-btn {"
+            " border: none;"
+            " border-right: 1px solid #26262c;"
             "}"
             "button.et-pill:hover {"
             " background-color: #232328;"
@@ -336,12 +392,12 @@ class SettingsWindow:
             " background-color: #3d1018;"
             " border-color: #ff334b;"
             " color: #f7f7f9;"
-            " box-shadow: 0 0 10px rgba(255, 51, 75, 0.25);"
+            " box-shadow: inset 0 -2px 0 #ff334b;"
             "}"
             "button.et-pill-danger {"
             " min-height: 32px;"
             " padding: 0 12px;"
-            " border-radius: 999px;"
+            " border-radius: 0px;"
             " background-color: #18181c;"
             " background-image: none;"
             " border: 1px solid #8b0a1a;"
@@ -356,7 +412,7 @@ class SettingsWindow:
             "}"
             "button.et-close {"
             " min-width: 32px; min-height: 32px; padding: 0;"
-            " border-radius: 999px;"
+            " border-radius: 0px;"
             " background-color: transparent; background-image: none;"
             " border: 1px solid transparent; color: #9d9da9; font-size: 16px;"
             "}"
@@ -367,7 +423,7 @@ class SettingsWindow:
             " background-color: #18181c;"
             " background-image: none;"
             " border: 1px solid #666670;"
-            " border-radius: 8px;"
+            " border-radius: 0px;"
             " color: #dedee3;"
             " min-height: 32px;"
             " font-size: 13px;"
@@ -379,13 +435,13 @@ class SettingsWindow:
             "popover.background > contents {"
             " background-color: #111114;"
             " border: 1px solid #666670;"
-            " border-radius: 10px;"
+            " border-radius: 0px;"
             " color: #dedee3;"
             "}"
             "switch {"
             " background-color: #18181c;"
             " border: 1px solid #666670;"
-            " border-radius: 999px;"
+            " border-radius: 0px;"
             "}"
             "switch:checked {"
             " background-color: #3d1018;"
@@ -394,19 +450,20 @@ class SettingsWindow:
             "switch slider {"
             " background-color: #f7f7f9;"
             " background-image: none;"
+            " border-radius: 0px;"
             "}"
             "scale trough {"
             " background-color: #232328;"
-            " border-radius: 4px;"
+            " border-radius: 0px;"
             " min-height: 8px;"
             "}"
             "scale highlight {"
             " background-color: #ff334b;"
-            " border-radius: 4px;"
+            " border-radius: 0px;"
             "}"
             "scale slider {"
-            " min-width: 16px; min-height: 16px;"
-            " border-radius: 8px;"
+            " min-width: 14px; min-height: 16px;"
+            " border-radius: 0px;"
             " background-color: #f7f7f9;"
             " background-image: none;"
             " border: 2px solid #09090b;"
@@ -415,10 +472,10 @@ class SettingsWindow:
             " color: #f7f7f9; font-size: 13px; font-weight: 600;"
             "}"
             "button.swatch {"
-            " min-width: 24px; min-height: 24px; border-radius: 12px;"
-            " padding: 0; border: 2px solid #26262c;"
+            " min-width: 24px; min-height: 24px; border-radius: 0px;"
+            " padding: 0; border: 1px solid #26262c;"
             "}"
-            "button.swatch.selected { border-color: #f7f7f9; }"
+            "button.swatch.selected { border: 2px solid #f7f7f9; }"
             "button:focus-visible, entry:focus-visible, switch:focus-visible, scale:focus-visible {"
             " outline: 2px solid #f7f7f9;"
             " outline-offset: 2px;"
@@ -471,7 +528,7 @@ class SettingsWindow:
         topbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         topbar.add_css_class("et-topbar")
 
-        brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         diamond = Gtk.DrawingArea()
         diamond.set_content_width(14)
         diamond.set_content_height(14)
@@ -479,13 +536,17 @@ class SettingsWindow:
         diamond.set_draw_func(_draw_et_brand_diamond)
         brand_box.append(diamond)
 
-        brand_lbl = Gtk.Label(label="ENTITY TRACKER", xalign=0)
+        brand_lbl = Gtk.Label(label="ENTITY", xalign=0)
         brand_lbl.add_css_class("et-brand")
         brand_box.append(brand_lbl)
+
+        brand_acc = Gtk.Label(label="TRACKER", xalign=0)
+        brand_acc.add_css_class("et-brand-accent")
+        brand_box.append(brand_acc)
         brand_box.set_hexpand(True)
         topbar.append(brand_box)
 
-        self.live_pill_lbl = Gtk.Label(label="● API synced" if self._has_saved_token else "○ Local mode")
+        self.live_pill_lbl = Gtk.Label(label="■ API synced" if self._has_saved_token else "□ Local mode")
         self.live_pill_lbl.add_css_class("et-live-pill")
         if self._has_saved_token:
             self.live_pill_lbl.add_css_class("is-live")
@@ -507,16 +568,36 @@ class SettingsWindow:
         top_handle.set_child(topbar)
         outer.append(top_handle)
 
-        # Body container (16px padding on 4px grid)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        body.set_margin_top(12)
-        body.set_margin_bottom(12)
-        body.set_margin_start(16)
-        body.set_margin_end(16)
-        body.set_vexpand(True)
+        # Docked 2nd-row HubDockNav segmented strip (DESIGN.md v1.21 §5 & §6: 0 px, 1 px seams, 36 px height)
+        tab_defs = (
+            ("layout", "Layout"),
+            ("recording", "Recording"),
+            ("input_chase", "Input & chase"),
+            ("history", "Recent form"),
+            ("maps", "Callouts"),
+        )
+        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        tab_bar.add_css_class("et-dock-bar")
+        first_tab: Gtk.ToggleButton | None = None
+        for idx, (tab_id, tab_title) in enumerate(tab_defs):
+            btn = Gtk.ToggleButton(label=tab_title)
+            btn.add_css_class("et-dock-seg")
+            if idx == len(tab_defs) - 1:
+                btn.add_css_class("is-last")
+            btn.set_hexpand(True)
+            if first_tab is None:
+                first_tab = btn
+                btn.set_active(True)
+            else:
+                btn.set_group(first_tab)
+            btn.connect("toggled", self._on_tab_toggled, tab_id)
+            tab_bar.append(btn)
+            self._tab_buttons[tab_id] = btn
+        outer.append(tab_bar)
 
-        # Entity Tracker PageHead (DESIGN.md §5 & §13: mark + h1 + 1-sentence lead -> pill tabs below)
+        # Flush PageHead band docked directly under HubDockNav (DESIGN.md v1.21 §5)
         head_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        head_box.add_css_class("et-head-band")
         title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         hub_mark = Gtk.DrawingArea()
         hub_mark.set_content_width(22)
@@ -531,49 +612,26 @@ class SettingsWindow:
         head_box.append(title_row)
 
         lead = Gtk.Label(
-            label="Position every HUD element on your display, record full trials, view comp callout maps and sync recent form",
+            label="Position every HUD element on your display, auto-record full trials, view 1–12 clock callout maps and sync recent form",
             xalign=0,
         )
         lead.add_css_class("et-hub-lead")
         lead.set_wrap(True)
         head_box.append(lead)
-        body.append(head_box)
+        outer.append(head_box)
 
-        # Navigation Pill Family (DESIGN.md §6 v1.4: 32px height, radius 999, 8px gap)
-        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        first_tab: Gtk.ToggleButton | None = None
-        for tab_id, tab_title in (
-            ("layout", "Layout"),
-            ("recording", "Recording"),
-            ("input_chase", "Input & chase"),
-            ("history", "Recent form"),
-            ("maps", "Callouts"),
-        ):
-            btn = Gtk.ToggleButton(label=tab_title)
-            btn.add_css_class("et-pill")
-            btn.set_hexpand(True)
-            if first_tab is None:
-                first_tab = btn
-                btn.set_active(True)
-            else:
-                btn.set_group(first_tab)
-            btn.connect("toggled", self._on_tab_toggled, tab_id)
-            tab_bar.append(btn)
-            self._tab_buttons[tab_id] = btn
-        body.append(tab_bar)
-
+        # Flush edge-to-edge Space-Board stack
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(120)
         self.stack.set_vexpand(True)
-        body.append(self.stack)
+        outer.append(self.stack)
 
         self.stack.add_named(self._build_layout_tab(), "layout")
         self.stack.add_named(self._build_recording_tab(), "recording")
         self.stack.add_named(self._build_input_chase_tab(), "input_chase")
         self.stack.add_named(self._build_history_tab(), "history")
         self.stack.add_named(self._build_maps_tab(), "maps")
-        outer.append(body)
 
         # Footer
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -605,16 +663,28 @@ class SettingsWindow:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_vexpand(True)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_margin_top(4)
-        box.set_margin_bottom(4)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         scroll.set_child(box)
         return scroll, box
 
-    def _card(self) -> Gtk.Box:
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        card.add_css_class("et-card")
-        return card
+    def _space(self, title: str, right_widget: Gtk.Widget | None = None, *, rubric: bool = False) -> tuple[Gtk.Box, Gtk.Box]:
+        """Create a flush 0 px tiled Space with a --panel-2 header band and 1 px --border seams."""
+        outer_space = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer_space.add_css_class("et-space")
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        head.add_css_class("et-space-head")
+        head_lbl = self._rubric(title) if rubric else self._section_head(title)
+        head_lbl.set_hexpand(True)
+        head.append(head_lbl)
+        if right_widget is not None:
+            head.append(right_widget)
+        outer_space.append(head)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        content.add_css_class("et-space-body")
+        outer_space.append(content)
+        return outer_space, content
 
     def _section_head(self, title: str) -> Gtk.Label:
         label = Gtk.Label(label=title, xalign=0)
@@ -629,15 +699,13 @@ class SettingsWindow:
     def _build_layout_tab(self) -> Gtk.Widget:
         scroll, box = self._wrap_tab()
 
-        canvas_card = self._card()
-        head_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        head_lbl = self._rubric("Display layout · drag freely or click snap points")
-        head_lbl.set_hexpand(True)
-        head_row.append(head_lbl)
         hint_lbl = Gtk.Label(label="Hold Shift to bypass snap", xalign=1)
         hint_lbl.add_css_class("et-muted")
-        head_row.append(hint_lbl)
-        canvas_card.append(head_row)
+        canvas_space, canvas_card = self._space(
+            "Display layout · drag freely or click snap points",
+            hint_lbl,
+            rubric=True,
+        )
 
         self.canvas = Gtk.DrawingArea()
         self._update_canvas_aspect()
@@ -657,8 +725,8 @@ class SettingsWindow:
 
         canvas_card.append(self.canvas)
 
-        # Element selector pills + live visibility switches (2-row 3-column grid so 5 items never clip)
-        selector_grid = Gtk.Grid(row_spacing=8, column_spacing=8)
+        # Element selector tiles + live visibility switches (sharp 0 px tiled grid)
+        selector_grid = Gtk.Grid(row_spacing=4, column_spacing=4)
         selector_grid.set_column_homogeneous(True)
         first_item_btn: Gtk.ToggleButton | None = None
         toggle_fields = {
@@ -668,10 +736,12 @@ class SettingsWindow:
             "map": "show_map",
         }
         for idx, (item_id, label_text, _rgb) in enumerate(OVERLAY_ITEMS):
-            pill_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            pill_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            pill_box.add_css_class("et-tile-cell")
             pill_box.set_hexpand(True)
             sel_btn = Gtk.ToggleButton(label=label_text)
             sel_btn.add_css_class("et-pill")
+            sel_btn.add_css_class("is-tile-btn")
             sel_btn.set_hexpand(True)
             if first_item_btn is None:
                 first_item_btn = sel_btn
@@ -693,11 +763,13 @@ class SettingsWindow:
             selector_grid.attach(pill_box, idx % 3, idx // 3, 1, 1)
 
         canvas_card.append(selector_grid)
-        box.append(canvas_card)
+        box.append(canvas_space)
 
-        # Unified Size Card: Master Scale (all together) + Selected Element Scale
-        size_card = self._card()
-        size_card.append(self._rubric("Scale · all elements together or individual element"))
+        # Unified Size Space: Master Scale (all together) + Selected Element Scale
+        size_space, size_card = self._space(
+            "Scale · all elements together or individual element",
+            rubric=True,
+        )
 
         master_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         master_lbl = Gtk.Label(label="Master scale (all)", xalign=0)
@@ -731,14 +803,13 @@ class SettingsWindow:
         item_row.append(equalize_btn)
         size_card.append(item_row)
 
-        box.append(size_card)
+        box.append(size_space)
         return scroll
 
     def _build_recording_tab(self) -> Gtk.Widget:
         scroll, box = self._wrap_tab()
 
-        auto_card = self._card()
-        auto_card.append(self._section_head("Automatic trial capture"))
+        auto_space, auto_card = self._space("Automatic trial capture")
         auto_card.append(
             self._switch_row(
                 "Show recording badge & enable hotkey",
@@ -762,17 +833,27 @@ class SettingsWindow:
         mode_row.append(self.auto_start_dropdown)
         auto_card.append(mode_row)
 
+        min_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        min_lbl = Gtk.Label(label="Auto-delete clips shorter than (min, 0 = off)", xalign=0)
+        min_lbl.add_css_class("et-body")
+        min_lbl.set_hexpand(True)
+        self.record_min_scale = self._make_scale(
+            0.0, 10.0, 0.5, 1, self._on_record_min_changed, scroll
+        )
+        min_row.append(min_lbl)
+        min_row.append(self.record_min_scale)
+        auto_card.append(min_row)
+
         auto_hint = Gtk.Label(
-            label="Stops only when you leave the post-trial tally screen — spectating and endgame chat stay on the video, then rclone moves it to cloud storage after checksum verification",
+            label="Stops when you leave the post-trial tally screen — dodged lobbies and short clips below the threshold are deleted immediately instead of uploading",
             xalign=0,
         )
         auto_hint.add_css_class("et-muted")
         auto_hint.set_wrap(True)
         auto_card.append(auto_hint)
-        box.append(auto_card)
+        box.append(auto_space)
 
-        ctrl_card = self._card()
-        ctrl_card.append(self._section_head("Manual override & duration cues"))
+        ctrl_space, ctrl_card = self._space("Manual override & duration cues")
 
         rec_hk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         rec_hk_label = Gtk.Label(label="Manual start / stop hotkey", xalign=0)
@@ -807,14 +888,13 @@ class SettingsWindow:
         rec_idle_row.append(self.record_idle_scale)
         ctrl_card.append(rec_idle_row)
 
-        box.append(ctrl_card)
+        box.append(ctrl_space)
         return scroll
 
     def _build_input_chase_tab(self) -> Gtk.Widget:
         scroll, box = self._wrap_tab()
 
-        style_card = self._card()
-        style_card.append(self._section_head("Input HUD & surface"))
+        style_space, style_card = self._space("Input HUD & surface")
 
         swatch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         for index, color in enumerate(SWATCHES):
@@ -858,10 +938,9 @@ class SettingsWindow:
             row.set_hexpand(True)
             toggles_grid.attach(row, idx % 2, idx // 2, 1, 1)
         style_card.append(toggles_grid)
-        box.append(style_card)
+        box.append(style_space)
 
-        chase_card = self._card()
-        chase_card.append(self._section_head("Chase stopwatch"))
+        chase_space, chase_card = self._space("Chase stopwatch")
         for title_text, field in (
             ("Start / stop hotkey", "chase_toggle_key"),
             ("Cancel current chase", "chase_cancel_key"),
@@ -895,14 +974,13 @@ class SettingsWindow:
         chase_card.append(chase_limit_row)
 
         chase_card.append(self._switch_row("Summary strip (# · avg · best)", "chase_stats"))
-        box.append(chase_card)
+        box.append(chase_space)
         return scroll
 
     def _build_history_tab(self) -> Gtk.Widget:
         scroll, box = self._wrap_tab()
 
-        hist_card = self._card()
-        hist_card.append(self._section_head("Entity Tracker account link"))
+        hist_space, hist_card = self._space("Entity Tracker account link")
 
         token_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.token_entry = Gtk.PasswordEntry()
@@ -926,10 +1004,9 @@ class SettingsWindow:
         self.history_status.add_css_class("et-muted")
         self.history_status.set_wrap(True)
         hist_card.append(self.history_status)
-        box.append(hist_card)
+        box.append(hist_space)
 
-        disp_card = self._card()
-        disp_card.append(self._section_head("Recent form strip"))
+        disp_space, disp_card = self._space("Recent form strip")
 
         palette_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         palette_label = Gtk.Label(label="Result colours", xalign=0)
@@ -953,14 +1030,13 @@ class SettingsWindow:
         disp_card.append(limit_row)
 
         disp_card.append(self._switch_row("Show header (Recent form · W–L)", "history_header"))
-        box.append(disp_card)
+        box.append(disp_space)
         return scroll
 
     def _build_maps_tab(self) -> Gtk.Widget:
         scroll, box = self._wrap_tab()
 
-        cfg_card = self._card()
-        cfg_card.append(self._section_head("Comp clock callout overlay"))
+        cfg_space, cfg_card = self._space("Comp clock callout overlay")
         cfg_card.append(self._switch_row("Show map callout overlay", "show_map"))
         cfg_card.append(
             self._switch_row("Auto-detect map on trial spawn (audio + banner OCR)", "map_auto_detect")
@@ -979,10 +1055,9 @@ class SettingsWindow:
         picker_hk_row.append(picker_dropdown)
         self._hotkey_dropdowns["map_picker_key"] = picker_dropdown
         cfg_card.append(picker_hk_row)
-        box.append(cfg_card)
+        box.append(cfg_space)
 
-        prev_card = self._card()
-        prev_card.append(self._section_head("Live map preview & override"))
+        prev_space, prev_card = self._space("Live map preview & override")
 
         realm_names = (
             [r.name for r in self.map_catalog.realms]
@@ -1040,10 +1115,9 @@ class SettingsWindow:
         self.map_status_label.add_css_class("et-muted")
         self.map_status_label.set_wrap(True)
         prev_card.append(self.map_status_label)
-        box.append(prev_card)
+        box.append(prev_space)
 
-        ref_card = self._card()
-        ref_card.append(self._section_head("Numpad blind controls (in-game)"))
+        ref_space, ref_card = self._space("Numpad blind controls (in-game)")
         grid = Gtk.Grid(row_spacing=6, column_spacing=18)
         grid.set_column_homogeneous(True)
         bindings = (
@@ -1067,7 +1141,7 @@ class SettingsWindow:
             cell.append(d_lbl)
             grid.attach(cell, idx % 2, idx // 2, 1, 1)
         ref_card.append(grid)
-        box.append(ref_card)
+        box.append(ref_space)
 
         return scroll
 
@@ -1184,30 +1258,30 @@ class SettingsWindow:
         mon_w, mon_h = self._monitor_size()
         dims = self._overlay_dims()
 
-        # Monitor frame on Entity Tracker --bg (#09090b) with --border-strong (#666670) bezel
-        _rounded_rect(cr, 0.5, 0.5, cw - 1.0, ch - 1.0, 10.0)
+        # Monitor frame on Entity Tracker --bg (#09090b) with sharp 0 px --border-strong (#666670) bezel
+        cr.rectangle(0.5, 0.5, cw - 1.0, ch - 1.0)
         cr.set_source_rgba(0.035, 0.035, 0.043, 1.0)
         cr.fill_preserve()
 
         # Subtle top-right --blood ambient glow matching entity-tracker.com body background
         glow = cairo.RadialGradient(cw * 0.82, -ch * 0.08, 8.0, cw * 0.82, -ch * 0.08, cw * 0.65)
-        glow.add_color_stop_rgba(0.0, 1.000, 0.200, 0.294, 0.10)
+        glow.add_color_stop_rgba(0.0, 1.000, 0.200, 0.294, 0.11)
         glow.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0)
         cr.set_source(glow)
         cr.fill_preserve()
 
-        cr.set_source_rgba(0.400, 0.400, 0.439, 0.65)
+        cr.set_source_rgba(0.400, 0.400, 0.439, 0.72)
         cr.set_line_width(1.0)
         cr.stroke()
 
         # Hairline --border (#26262c) thirds & center grid
-        cr.set_source_rgba(0.149, 0.149, 0.173, 0.75)
+        cr.set_source_rgba(0.149, 0.149, 0.173, 0.80)
         cr.set_line_width(0.8)
         for frac in (1.0 / 3.0, 0.5, 2.0 / 3.0):
-            cr.move_to(cw * frac, 6.0)
-            cr.line_to(cw * frac, ch - 6.0)
-            cr.move_to(6.0, ch * frac)
-            cr.line_to(cw - 6.0, ch * frac)
+            cr.move_to(cw * frac, 4.0)
+            cr.line_to(cw * frac, ch - 4.0)
+            cr.move_to(4.0, ch * frac)
+            cr.line_to(cw - 4.0, ch * frac)
         cr.stroke()
 
         # Display dimensions watermark
@@ -1217,22 +1291,27 @@ class SettingsWindow:
             cw / 2.0,
             ch / 2.0 + 18.0,
             9.0,
-            (0.616, 0.616, 0.663, 0.34),
+            (0.616, 0.616, 0.663, 0.36),
             bold=False,
         )
 
-        # 9 clickable / magnetic snap-point dots
+        # 9 clickable / magnetic sharp diamond snap anchors
         for anchor, (px, py) in self._snap_points_canvas(cw, ch).items():
             hovered = anchor == self._hover_snap
+            r = 4.6 if hovered else 3.2
             cr.new_path()
-            cr.arc(px, py, 4.6 if hovered else 3.2, 0, 2 * math.pi)
+            cr.move_to(px, py - r)
+            cr.line_to(px + r, py)
+            cr.line_to(px, py + r)
+            cr.line_to(px - r, py)
+            cr.close_path()
             if hovered:
-                cr.set_source_rgba(1.000, 0.200, 0.294, 0.96)
+                cr.set_source_rgba(1.000, 0.200, 0.294, 0.98)
             else:
-                cr.set_source_rgba(0.616, 0.616, 0.663, 0.42)
+                cr.set_source_rgba(0.616, 0.616, 0.663, 0.48)
             cr.fill()
 
-        # Draw non-selected items first, selected item on top
+        # Draw non-selected items first, selected item on top (sharp 0 px HUD tiles)
         ordered = [it for it in OVERLAY_ITEMS if it[0] != self._selected_item] + [
             it for it in OVERLAY_ITEMS if it[0] == self._selected_item
         ]
@@ -1245,20 +1324,25 @@ class SettingsWindow:
             bx, by, bw, bh = self._canvas_box_for_item(item_id, cw, ch, mon_w, mon_h, dims)
             rgb = accent_rgb if item_id == "input" else base_rgb
 
-            _rounded_rect(cr, bx, by, bw, bh, 6.0)
+            cr.rectangle(bx, by, bw, bh)
             if selected:
-                cr.set_source_rgba(*rgb, 0.28 if enabled else 0.14)
+                cr.set_source_rgba(*rgb, 0.26 if enabled else 0.14)
             else:
-                cr.set_source_rgba(0.094, 0.094, 0.110, 0.88 if enabled else 0.45)
+                cr.set_source_rgba(0.094, 0.094, 0.110, 0.90 if enabled else 0.48)
             cr.fill_preserve()
 
             if not enabled:
                 cr.set_dash([3.0, 3.0])
-            border_alpha = 0.98 if selected else (0.80 if hovered else (0.58 if enabled else 0.28))
+            border_alpha = 0.98 if selected else (0.82 if hovered else (0.62 if enabled else 0.30))
             cr.set_source_rgba(*rgb, border_alpha)
-            cr.set_line_width(1.8 if selected else 1.0)
+            cr.set_line_width(1.6 if selected else 1.0)
             cr.stroke()
             cr.set_dash([])
+
+            if selected:
+                cr.rectangle(bx, by + bh - 2.0, bw, 2.0)
+                cr.set_source_rgba(*rgb, 0.98)
+                cr.fill()
 
             tag = label_text if enabled else f"{label_text} · off"
             fg_alpha = 0.98 if (enabled or selected) else 0.50
@@ -1509,6 +1593,7 @@ class SettingsWindow:
             self.chase_limit_scale.set_value(self.config.chase_limit)
             self.record_warn_scale.set_value(self.config.record_warn_minutes)
             self.record_idle_scale.set_value(self.config.record_idle_remind_sec)
+            self.record_min_scale.set_value(round(self.config.record_min_seconds / 60.0, 1))
 
             mode_idx = (
                 AUTO_START_MODES.index(self.config.record_auto_start)
@@ -1662,11 +1747,11 @@ class SettingsWindow:
     def _refresh_token_ui(self, status: str = "") -> None:
         if self._has_saved_token:
             self.token_entry.props.placeholder_text = "Token stored in system keyring (et_…)"
-            self.live_pill_lbl.set_text("● API synced")
+            self.live_pill_lbl.set_text("■ API synced")
             self.live_pill_lbl.add_css_class("is-live")
         else:
             self.token_entry.props.placeholder_text = "Personal token et_… (scope read:matches)"
-            self.live_pill_lbl.set_text("○ Local mode")
+            self.live_pill_lbl.set_text("□ Local mode")
             self.live_pill_lbl.remove_css_class("is-live")
         self.token_save_btn.set_sensitive(self.keyring_available)
         self.token_clear_btn.set_sensitive(self.keyring_available and self._has_saved_token)
@@ -1752,6 +1837,12 @@ class SettingsWindow:
             return
         self.config.record_idle_remind_sec = int(round(scale.get_value()))
         self.on_change("record_idle_remind_sec")
+
+    def _on_record_min_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating:
+            return
+        self.config.record_min_seconds = int(round(scale.get_value() * 60.0))
+        self.on_change("record_min_seconds")
 
     def refresh_map_preview(self, status_note: str = "") -> None:
         if self.map_catalog is None or not self.map_catalog.realms or self.map_state is None:
@@ -1923,6 +2014,7 @@ class SettingsWindow:
             "record_toggle_key",
             "record_warn_minutes",
             "record_idle_remind_sec",
+            "record_min_seconds",
             "record_auto_audio",
             "record_auto_start",
             "show_map",

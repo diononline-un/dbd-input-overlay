@@ -70,6 +70,10 @@ HISTORY_PALETTES: dict[str, dict[str, tuple[RGBA, RGBA, RGBA | None]]] = {
 
 
 def _rounded_rect(cr: cairo.Context, x: float, y: float, w: float, h: float, radius: float) -> None:
+    if radius <= 0.01:
+        cr.new_sub_path()
+        cr.rectangle(x, y, w, h)
+        return
     radius = min(radius, w / 2, h / 2)
     cr.new_sub_path()
     cr.arc(x + w - radius, y + radius, radius, -math.pi / 2, 0)
@@ -79,9 +83,41 @@ def _rounded_rect(cr: cairo.Context, x: float, y: float, w: float, h: float, rad
     cr.close_path()
 
 
+def _srgb_rel_luminance(rgb: tuple[float, float, float]) -> float:
+    def _lin(c: float) -> float:
+        c = max(0.0, min(1.0, c))
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+
+
+def _on_accent_fg(rgb: tuple[float, float, float], alpha: float = 0.98) -> RGBA:
+    """Return --on-signal (#0b0b0d) whenever contrast beats --text-bright (#f7f7f9).
+
+    Entity Tracker DESIGN.md §2 forbids white text on --blood (#ff334b, 3.37:1);
+    --on-signal on --blood reaches 5.46:1.
+    """
+    lum = _srgb_rel_luminance(rgb)
+    contrast_dark = (lum + 0.05) / 0.0535
+    contrast_light = 0.985 / (lum + 0.05)
+    if contrast_dark >= contrast_light:
+        return (0.043, 0.043, 0.051, alpha)
+    return (0.969, 0.969, 0.976, alpha)
+
+
 def _cell_path(cr: cairo.Context, x: float, y: float, w: float, h: float, radius: float, cut_corner: bool) -> None:
     if not cut_corner:
         _rounded_rect(cr, x, y, w, h, radius)
+        return
+    if radius <= 0.01:
+        cut = min(w, h) * 0.30
+        cr.new_sub_path()
+        cr.move_to(x, y)
+        cr.line_to(x + w, y)
+        cr.line_to(x + w, y + h - cut)
+        cr.line_to(x + w - cut, y + h)
+        cr.line_to(x, y + h)
+        cr.close_path()
         return
     r = min(radius, w / 2, h / 2)
     cut = min(w, h) * 0.30
@@ -98,17 +134,15 @@ def _draw_glass_panel(cr: cairo.Context, w: float, h: float, alpha: float) -> No
     if alpha <= 0.001:
         return
 
-    # Entity Tracker DESIGN.md v1.4: Surface 1 --panel (#111114), radius 10 (--radius),
-    # hairline border rgb(247 247 249 / 0.12), elevation via luminance rather than heavy blur.
-    cr.set_source_rgba(0, 0, 0, 0.22)
-    _rounded_rect(cr, 0, 1.5, w, h, 10)
+    # Entity Tracker DESIGN.md v1.21 (§5 & §6 Seamless Tiling Architecture):
+    # Surface 1 --panel (#111114), 0 px sharp edges, 1 px --border (#26262c / rgba hairline),
+    # elevation strictly via luminance steps with zero soft drop-shadow blur.
+    cr.rectangle(0.0, 0.0, w, h)
+    cr.set_source_rgba(0.067, 0.067, 0.078, alpha)
     cr.fill()
 
-    _rounded_rect(cr, 0, 0, w, h, 10)
-    cr.set_source_rgba(0.067, 0.067, 0.078, alpha)
-    cr.fill_preserve()
-
-    cr.set_source_rgba(0.969, 0.969, 0.976, 0.12)
+    cr.rectangle(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
+    cr.set_source_rgba(0.969, 0.969, 0.976, 0.12 if alpha < 0.7 else 0.15)
     cr.set_line_width(1.0)
     cr.stroke()
 
@@ -270,14 +304,17 @@ class OverlayRenderer:
     def _draw_close(self, cr: cairo.Context) -> None:
         rect = self.layout.close_button
         if self.hover_close:
-            _rounded_rect(cr, rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6, 4)
-            cr.set_source_rgba(1, 1, 1, 0.10)
-            cr.fill()
+            cr.rectangle(rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6)
+            cr.set_source_rgba(0.137, 0.137, 0.157, 0.92)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.400, 0.400, 0.439, 0.85)
+            cr.set_line_width(0.8)
+            cr.stroke()
 
-        color = (*self.accent, 0.95) if self.hover_close else (1, 1, 1, 0.42)
+        color = (*self.accent, 0.98) if self.hover_close else (0.616, 0.616, 0.663, 0.72)
         cr.set_source_rgba(*color)
         cr.set_line_width(1.25)
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_cap(cairo.LINE_CAP_SQUARE)
         pad = 3.2
         cr.move_to(rect.x + pad, rect.y + pad)
         cr.line_to(rect.x + rect.w - pad, rect.y + rect.h - pad)
@@ -291,17 +328,17 @@ class OverlayRenderer:
     def _draw_key(self, cr: cairo.Context, label: str, rect: Rect) -> None:
         anim = self._anim.get(label, 0.0)
         is_number = label.isdigit()
-        base_text_alpha = 0.62 if is_number else 0.88
+        base_text_alpha = 0.68 if is_number else 0.92
 
-        fill = mix_rgba((0.094, 0.094, 0.110, 0.78), (*self.accent, 0.94), anim)
-        border = mix_rgba((0.400, 0.400, 0.439, 0.55), (0.969, 0.969, 0.976, 0.85), anim)
-        text = mix_rgba((0.871, 0.871, 0.890, base_text_alpha), (0.043, 0.043, 0.051, 0.98) if (0.2126 * self.accent[0] + 0.7152 * self.accent[1] + 0.0722 * self.accent[2]) > 0.42 else (0.969, 0.969, 0.976, 0.99), anim)
+        fill = mix_rgba((0.094, 0.094, 0.110, 0.86), (*self.accent, 0.96), anim)
+        border = mix_rgba((0.400, 0.400, 0.439, 0.62), (*self.accent, 1.0), anim)
+        text = mix_rgba((0.871, 0.871, 0.890, base_text_alpha), _on_accent_fg(self.accent), anim)
 
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 6.0)
+        cr.rectangle(rect.x, rect.y, rect.w, rect.h)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
-        cr.set_line_width(0.8)
+        cr.set_line_width(0.9)
         cr.stroke()
 
         if label in ("SHIFT", "SPACE"):
@@ -309,7 +346,7 @@ class OverlayRenderer:
         elif is_number:
             size = NUMBER_TEXT_SIZE
         else:
-            size = KEY_TEXT_SIZE + anim * 0.25
+            size = KEY_TEXT_SIZE + anim * 0.2
 
         self._draw_text(cr, label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.4, size, text)
 
@@ -321,22 +358,27 @@ class OverlayRenderer:
         cx, cy = self.layout.compass_center
         radius = self.layout.compass_radius
         cr.new_path()
-        cr.set_source_rgba(0, 0, 0, 0.16)
+        cr.set_source_rgba(0.094, 0.094, 0.110, 0.86)
         cr.arc(cx, cy, radius, 0, 2 * math.pi)
         cr.fill_preserve()
-        cr.set_source_rgba(1, 1, 1, 0.10)
-        cr.set_line_width(0.8)
+        cr.set_source_rgba(0.400, 0.400, 0.439, 0.72)
+        cr.set_line_width(0.9)
         cr.stroke()
 
+        # 12-o'clock north tick in --blood (#ff334b), E/S/W ticks in --border-strong (#666670)
         for angle in (0, 90, 180, 270):
             radians = math.radians(angle)
-            inner = radius - 3.2
-            outer = radius - 1.8
+            inner = radius - 3.4
+            outer = radius - 1.4
             cr.move_to(cx + math.cos(radians) * inner, cy + math.sin(radians) * inner)
             cr.line_to(cx + math.cos(radians) * outer, cy + math.sin(radians) * outer)
-        cr.set_source_rgba(1, 1, 1, 0.20)
-        cr.set_line_width(0.8)
-        cr.stroke()
+            if angle == 270:
+                cr.set_source_rgba(1.000, 0.200, 0.294, 0.95)
+                cr.set_line_width(1.3)
+            else:
+                cr.set_source_rgba(0.400, 0.400, 0.439, 0.72)
+                cr.set_line_width(0.9)
+            cr.stroke()
 
         vx, vy = self.state.snapshot().motion
         magnitude = math.hypot(vx, vy)
@@ -347,9 +389,9 @@ class OverlayRenderer:
             end_x = cx + math.cos(angle) * length
             end_y = cy + math.sin(angle) * length
             cr.new_path()
-            cr.set_source_rgba(*self.accent, 0.92)
+            cr.set_source_rgba(*self.accent, 0.96)
             cr.set_line_width(1.7)
-            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_cap(cairo.LINE_CAP_SQUARE)
             cr.move_to(cx, cy)
             cr.line_to(end_x, end_y)
             cr.stroke()
@@ -358,16 +400,16 @@ class OverlayRenderer:
             cr.fill()
         else:
             cr.new_path()
-            cr.set_source_rgba(1, 1, 1, 0.26)
+            cr.set_source_rgba(0.969, 0.969, 0.976, 0.75)
             cr.arc(cx, cy, 1.5, 0, 2 * math.pi)
             cr.fill()
 
         cr.new_path()
-        _rounded_rect(cr, body.x, body.y, body.w, body.h, 7)
-        cr.set_source_rgba(0.02, 0.026, 0.038, 0.52)
+        cr.rectangle(body.x, body.y, body.w, body.h)
+        cr.set_source_rgba(0.094, 0.094, 0.110, 0.86)
         cr.fill_preserve()
-        cr.set_source_rgba(1, 1, 1, 0.20)
-        cr.set_line_width(0.8)
+        cr.set_source_rgba(0.400, 0.400, 0.439, 0.65)
+        cr.set_line_width(0.85)
         cr.stroke()
 
         for name, x, w in (
@@ -378,37 +420,39 @@ class OverlayRenderer:
             if anim <= 0.01:
                 continue
             cr.save()
-            _rounded_rect(cr, body.x, body.y, body.w, body.h, 7)
+            cr.rectangle(body.x, body.y, body.w, body.h)
             cr.clip()
             cr.rectangle(x, body.y, w, 12)
-            cr.set_source_rgba(*self.accent, 0.64 * anim)
+            cr.set_source_rgba(*self.accent, 0.82 * anim)
             cr.fill()
             cr.restore()
 
-        cr.set_source_rgba(1, 1, 1, 0.13)
-        cr.set_line_width(0.7)
-        cr.move_to(body.x + body.w / 2, body.y + 1.5)
-        cr.line_to(body.x + body.w / 2, body.y + 12)
+        cr.set_source_rgba(0.149, 0.149, 0.173, 0.95)
+        cr.set_line_width(0.8)
+        cr.move_to(body.x + body.w / 2, body.y + 1.0)
+        cr.line_to(body.x + body.w / 2, body.y + 12.5)
+        cr.move_to(body.x + 1.0, body.y + 12.5)
+        cr.line_to(body.x + body.w - 1.0, body.y + 12.5)
         cr.stroke()
 
         wheel_anim = self._anim.get("M3", 0.0)
-        wheel_fill = mix_rgba((1, 1, 1, 0.13), (*self.accent, 0.90), wheel_anim)
-        _rounded_rect(cr, body.x + body.w / 2 - 2, body.y + 3, 4, 8.5, 2)
+        wheel_fill = mix_rgba((0.400, 0.400, 0.439, 0.72), (*self.accent, 0.96), wheel_anim)
+        cr.rectangle(body.x + body.w / 2 - 2, body.y + 3, 4, 8.0)
         cr.set_source_rgba(*wheel_fill)
         cr.fill()
 
         for name, rect in self.layout.mouse_sides.items():
             anim = self._anim.get(name, 0.0)
-            fill = mix_rgba((0.02, 0.026, 0.038, 0.58), (*self.accent, 0.90), anim)
-            border = mix_rgba((1, 1, 1, 0.20), (1, 1, 1, 0.55), anim)
-            _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 3.5)
+            fill = mix_rgba((0.094, 0.094, 0.110, 0.86), (*self.accent, 0.96), anim)
+            border = mix_rgba((0.400, 0.400, 0.439, 0.62), (*self.accent, 1.0), anim)
+            cr.rectangle(rect.x, rect.y, rect.w, rect.h)
             cr.set_source_rgba(*fill)
             cr.fill_preserve()
             cr.set_source_rgba(*border)
-            cr.set_line_width(0.7)
+            cr.set_line_width(0.8)
             cr.stroke()
             label = name[-1]
-            text = mix_rgba((1, 1, 1, 0.78), (1, 1, 1, 0.99), anim)
+            text = mix_rgba((0.871, 0.871, 0.890, 0.88), _on_accent_fg(self.accent), anim)
             self._draw_text(
                 cr,
                 label,
@@ -541,14 +585,14 @@ class HistoryRenderer:
             self._draw_header(cr, self.layout.header_y)
 
         if not self.snapshot.cells:
-            hint = self.snapshot.status or "API-Token in Einstellungen speichern"
+            hint = self.snapshot.status or "Save API token in Settings"
             self._draw_label(
                 cr,
                 f"Entity Tracker · {hint}",
                 8.0,
                 self.layout.cell_y + self.layout.cell_size / 2,
                 8.2,
-                (1.0, 1.0, 1.0, 0.72),
+                (0.871, 0.871, 0.890, 0.86),
                 bold=False,
             )
             cr.restore()
@@ -556,10 +600,10 @@ class HistoryRenderer:
 
         palette = HISTORY_PALETTES.get(self.config.history_palette, HISTORY_PALETTES["website"])
         for div_x in self.layout.dividers:
-            div_h = self.layout.cell_size * 0.78
+            div_h = self.layout.cell_size * 0.86
             div_y = self.layout.cell_y + (self.layout.cell_size - div_h) / 2
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
-            cr.set_line_width(1.2)
+            cr.set_source_rgba(0.400, 0.400, 0.439, 0.85)
+            cr.set_line_width(1.0)
             cr.move_to(div_x, div_y)
             cr.line_to(div_x, div_y + div_h)
             cr.stroke()
@@ -580,16 +624,16 @@ class HistoryRenderer:
         cut = cell.result == "loss"
 
         if self.config.panel_alpha <= 0.05:
-            _cell_path(cr, rect.x, rect.y + 1.2, rect.w, rect.h, 4.8, cut)
-            cr.set_source_rgba(0, 0, 0, 0.36)
+            _cell_path(cr, rect.x, rect.y + 1.0, rect.w, rect.h, 0.0, cut)
+            cr.set_source_rgba(0, 0, 0, 0.42)
             cr.fill()
 
-        _cell_path(cr, rect.x, rect.y, rect.w, rect.h, 4.8, cut)
+        _cell_path(cr, rect.x, rect.y, rect.w, rect.h, 0.0, cut)
         cr.set_source_rgba(*fill)
         if border is not None:
             cr.fill_preserve()
             cr.set_source_rgba(*border)
-            cr.set_line_width(0.8)
+            cr.set_line_width(0.9)
             cr.stroke()
         else:
             cr.fill()
@@ -658,47 +702,45 @@ class ChaseRenderer:
         cr.restore()
 
     def _accent_fg(self) -> RGBA:
-        r, g, b = self.accent
-        luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        return (0.04, 0.05, 0.07, 0.96) if luminance > 0.56 else (1.0, 1.0, 1.0, 0.99)
+        return _on_accent_fg(self.accent)
 
     def _draw_timer(self, cr: cairo.Context) -> None:
         rect = self.layout.timer_rect
         snap = self.snapshot
         if snap.running:
-            fill: RGBA = (*self.accent, 0.92)
-            border: RGBA = (1.0, 1.0, 1.0, 0.62)
+            fill: RGBA = (*self.accent, 0.96)
+            border: RGBA = (*self.accent, 1.0)
             fg = self._accent_fg()
             shown = snap.elapsed
         else:
-            fill = (0.02, 0.026, 0.038, 0.66)
-            border = (1.0, 1.0, 1.0, 0.24)
-            fg = (1.0, 1.0, 1.0, 0.90 if snap.last_duration > 0 else 0.68)
+            fill = (0.094, 0.094, 0.110, 0.88)
+            border = (0.400, 0.400, 0.439, 0.68)
+            fg = (0.969, 0.969, 0.976, 0.94 if snap.last_duration > 0 else 0.72)
             shown = snap.last_duration
 
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.5)
+        cr.rectangle(rect.x, rect.y, rect.w, rect.h)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
-        cr.set_line_width(0.85)
+        cr.set_line_width(0.9)
         cr.stroke()
 
-        dot_x = rect.x + 8.5
-        dot_y = rect.y + rect.h / 2
-        cr.new_path()
-        cr.arc(dot_x, dot_y, 2.3, 0, 2 * math.pi)
+        # Sharp 0px status square instead of rounded dot
+        dot_x = rect.x + 6.5
+        dot_y = rect.y + rect.h / 2 - 2.2
+        cr.rectangle(dot_x, dot_y, 4.4, 4.4)
         if snap.running:
             cr.set_source_rgba(*fg)
             cr.fill()
         else:
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
+            cr.set_source_rgba(0.616, 0.616, 0.663, 0.72)
             cr.set_line_width(0.9)
             cr.stroke()
 
         self._draw_text(
             cr,
             format_duration(shown),
-            rect.x + 7.0 + (rect.w - 7.0) / 2,
+            rect.x + 7.5 + (rect.w - 7.5) / 2,
             rect.y + rect.h / 2 + 0.3,
             10.6,
             fg,
@@ -708,26 +750,26 @@ class ChaseRenderer:
 
     def _draw_info(self, cr: cairo.Context, rect: Rect) -> None:
         snap = self.snapshot
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 5.0)
-        cr.set_source_rgba(0.02, 0.026, 0.038, 0.56)
+        cr.rectangle(rect.x, rect.y, rect.w, rect.h)
+        cr.set_source_rgba(0.094, 0.094, 0.110, 0.84)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
-        cr.set_line_width(0.75)
+        cr.set_source_rgba(0.149, 0.149, 0.173, 0.95)
+        cr.set_line_width(0.85)
         cr.stroke()
 
         if snap.count > 0 and self.config.chase_stats:
             text = (
-                f"#{snap.count} · Ø {format_duration(snap.average)}"
-                f" · Best {format_duration(snap.best)}"
+                f"#{snap.count} · avg {format_duration(snap.average)}"
+                f" · best {format_duration(snap.best)}"
             )
-            fg: RGBA = (1.0, 1.0, 1.0, 0.86)
+            fg: RGBA = (0.871, 0.871, 0.890, 0.92)
         else:
             text = (
                 f"{self.config.chase_toggle_key} Start/Stop · "
-                f"{self.config.chase_cancel_key} Abbr · "
+                f"{self.config.chase_cancel_key} Cancel · "
                 f"{self.config.chase_reset_key} Reset"
             )
-            fg = (1.0, 1.0, 1.0, 0.66)
+            fg = (0.616, 0.616, 0.663, 0.86)
 
         self._draw_text(
             cr,
@@ -746,25 +788,29 @@ class ChaseRenderer:
         visible = snap.chases[: len(self.layout.chips)]
         for index, (duration, rect) in enumerate(zip(visible, self.layout.chips)):
             is_best = snap.count > 1 and abs(duration - best) < 1e-6
-            _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 4.5)
-            cr.set_source_rgba(0.02, 0.026, 0.038, 0.62)
+            cr.rectangle(rect.x, rect.y, rect.w, rect.h)
+            cr.set_source_rgba(0.094, 0.094, 0.110, 0.88 if (index == 0 or is_best) else 0.76)
             cr.fill_preserve()
             if is_best:
-                cr.set_source_rgba(*self.accent, 0.82)
+                cr.set_source_rgba(*self.accent, 0.90)
                 cr.set_line_width(1.0)
+                cr.stroke()
+                cr.rectangle(rect.x, rect.y + rect.h - 2.0, rect.w, 2.0)
+                cr.set_source_rgba(*self.accent, 0.95)
+                cr.fill()
             else:
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.20)
-                cr.set_line_width(0.75)
-            cr.stroke()
+                cr.set_source_rgba(0.400, 0.400, 0.439, 0.55 if index == 0 else 0.35)
+                cr.set_line_width(0.8)
+                cr.stroke()
 
-            alpha = 0.95 if index == 0 or is_best else 0.76
+            alpha = 0.98 if index == 0 or is_best else 0.78
             self._draw_text(
                 cr,
                 format_duration(duration),
                 rect.x + rect.w / 2,
                 rect.y + rect.h / 2 + 0.2,
                 7.6,
-                (1.0, 1.0, 1.0, alpha),
+                (0.969, 0.969, 0.976, alpha),
                 bold=index == 0 or is_best,
                 tabular=True,
             )
@@ -824,19 +870,20 @@ class RecordRenderer:
         snap = self.snapshot
         key = self.config.record_toggle_key
 
-        # Entity Tracker DESIGN.md v1.4 tokens:
+        # Entity Tracker DESIGN.md v1.21 tokens (0 px Seamless Tiling):
         # --blood (#ff334b), --corrected (#f0b243), --good (#4fd08a),
         # --on-signal (#0b0b0d), --panel-2 (#18181c), --border-strong (#666670)
+        bottom_bar: RGBA | None = None
         if snap.running and snap.over_warn:
-            fill: RGBA = (0.941, 0.698, 0.263, 0.96)
-            border: RGBA = (0.969, 0.969, 0.976, 0.45)
+            fill: RGBA = (0.941, 0.698, 0.263, 0.97)
+            border: RGBA = (0.941, 0.698, 0.263, 1.0)
             fg: RGBA = (0.043, 0.043, 0.051, 0.98)
             dot_color: RGBA = fg
             label = f"REC {format_clock(snap.elapsed)}"
             solid_dot = True
         elif snap.running:
-            fill = (1.000, 0.200, 0.294, 0.95)
-            border = (1.000, 0.420, 0.463, 0.85)
+            fill = (1.000, 0.200, 0.294, 0.96)
+            border = (1.000, 0.200, 0.294, 1.0)
             fg = (0.043, 0.043, 0.051, 0.98)
             dot_color = fg
             label = f"REC {format_clock(snap.elapsed)}"
@@ -844,50 +891,54 @@ class RecordRenderer:
         elif snap.idle_pulsing:
             t = max(0.0, min(1.0, snap.pulse))
             if t > 0.10:
-                _rounded_rect(cr, rect.x - 1.5, rect.y - 1.5, rect.w + 3.0, rect.h + 3.0, 9.0)
-                cr.set_source_rgba(1.000, 0.200, 0.294, 0.30 * t)
-                cr.set_line_width(1.6)
+                cr.rectangle(rect.x - 1.5, rect.y - 1.5, rect.w + 3.0, rect.h + 3.0)
+                cr.set_source_rgba(1.000, 0.200, 0.294, 0.34 * t)
+                cr.set_line_width(1.5)
                 cr.stroke()
-            fill = mix_rgba((0.094, 0.094, 0.110, 0.86), (0.34, 0.06, 0.10, 0.95), t)
-            border = mix_rgba((0.400, 0.400, 0.439, 0.65), (1.000, 0.200, 0.294, 0.96), t)
-            fg = (0.969, 0.969, 0.976, 0.86 + 0.13 * t)
-            dot_color = (1.000, 0.200, 0.294, 0.70 + 0.30 * t)
+            fill = mix_rgba((0.094, 0.094, 0.110, 0.88), (0.34, 0.06, 0.10, 0.96), t)
+            border = mix_rgba((0.400, 0.400, 0.439, 0.68), (1.000, 0.200, 0.294, 0.98), t)
+            fg = (0.969, 0.969, 0.976, 0.88 + 0.11 * t)
+            dot_color = (1.000, 0.200, 0.294, 0.72 + 0.28 * t)
             label = f"NO REC · {key}"
             solid_dot = False
         elif snap.auto_mode and snap.auto_armed:
-            # Matches Entity Tracker .live-pill (--panel-2 + --good #4fd08a dot)
-            fill = (0.094, 0.094, 0.110, 0.88)
-            border = (0.400, 0.400, 0.439, 0.68)
-            fg = (0.969, 0.969, 0.976, 0.95)
+            fill = (0.094, 0.094, 0.110, 0.90)
+            border = (0.400, 0.400, 0.439, 0.72)
+            fg = (0.969, 0.969, 0.976, 0.96)
             dot_color = (0.310, 0.816, 0.541, 0.98)
+            bottom_bar = (0.310, 0.816, 0.541, 0.92)
             label = f"AUTO · {key}"
             solid_dot = True
         elif snap.auto_mode:
-            fill = (0.094, 0.094, 0.110, 0.82)
-            border = (0.149, 0.149, 0.173, 0.90)
+            fill = (0.094, 0.094, 0.110, 0.84)
+            border = (0.149, 0.149, 0.173, 0.92)
             fg = (0.616, 0.616, 0.663, 0.88)
             dot_color = fg
             label = f"AUTO · {key}"
             solid_dot = False
         else:
-            fill = (0.094, 0.094, 0.110, 0.82)
-            border = (0.149, 0.149, 0.173, 0.90)
+            fill = (0.094, 0.094, 0.110, 0.84)
+            border = (0.149, 0.149, 0.173, 0.92)
             fg = (0.616, 0.616, 0.663, 0.88)
             dot_color = fg
             label = f"IDLE · {key}"
             solid_dot = False
 
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 8.0)
+        cr.rectangle(rect.x, rect.y, rect.w, rect.h)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
         cr.set_line_width(1.0)
         cr.stroke()
 
-        dot_x = rect.x + 9.0
-        dot_y = rect.y + rect.h / 2
-        cr.new_path()
-        cr.arc(dot_x, dot_y, 2.6, 0, 2 * math.pi)
+        if bottom_bar is not None:
+            cr.rectangle(rect.x, rect.y + rect.h - 2.0, rect.w, 2.0)
+            cr.set_source_rgba(*bottom_bar)
+            cr.fill()
+
+        sq_x = rect.x + 6.8
+        sq_y = rect.y + rect.h / 2 - 2.4
+        cr.rectangle(sq_x, sq_y, 4.8, 4.8)
         cr.set_source_rgba(*dot_color)
         if solid_dot:
             cr.fill()
@@ -898,7 +949,7 @@ class RecordRenderer:
         self._draw_text(
             cr,
             label,
-            rect.x + 8.0 + (rect.w - 8.0) / 2,
+            rect.x + 8.5 + (rect.w - 8.5) / 2,
             rect.y + rect.h / 2 + 0.2,
             9.2 if snap.running else 8.3,
             fg,
@@ -908,43 +959,43 @@ class RecordRenderer:
 
     def _draw_badge(self, cr: cairo.Context, rect: Rect) -> None:
         snap = self.snapshot
-        # Entity Tracker §6 Fact-Chip (.fact): --panel-2 (#18181c), --border-strong (#666670), radius 8
+        # Entity Tracker v1.21 §6 Fact-Chip (.fact): --panel-2 (#18181c), 0 px sharp edges
         if snap.status:
-            fill: RGBA = (0.22, 0.06, 0.08, 0.90)
-            border: RGBA = (1.000, 0.420, 0.463, 0.72)
+            fill: RGBA = (0.22, 0.06, 0.08, 0.92)
+            border: RGBA = (1.000, 0.420, 0.463, 0.80)
             fg: RGBA = (1.000, 0.420, 0.463, 0.98)
-            text = "GSR ERR"
+            text = "REC ERR"
             draw_arrow = False
         elif snap.audio_hint:
-            fill = (0.094, 0.094, 0.110, 0.88)
-            border = (0.310, 0.816, 0.541, 0.62)
-            fg = (0.969, 0.969, 0.976, 0.95)
+            is_discard = snap.audio_hint.startswith("DEL")
+            fill = (0.094, 0.094, 0.110, 0.90)
+            border = (0.941, 0.698, 0.263, 0.82) if is_discard else (0.310, 0.816, 0.541, 0.72)
+            fg = (0.941, 0.698, 0.263, 0.98) if is_discard else (0.969, 0.969, 0.976, 0.96)
             text = snap.audio_hint
             draw_arrow = False
         else:
-            fill = (0.094, 0.094, 0.110, 0.88)
-            border = (0.400, 0.400, 0.439, 0.68)
-            fg = (0.969, 0.969, 0.976, 0.95)
+            fill = (0.094, 0.094, 0.110, 0.90)
+            border = (0.400, 0.400, 0.439, 0.72)
+            fg = (0.969, 0.969, 0.976, 0.96)
             text = f"{snap.queued_uploads} UP"
             draw_arrow = True
 
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 8.0)
+        cr.rectangle(rect.x, rect.y, rect.w, rect.h)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
-        cr.set_line_width(0.9)
+        cr.set_line_width(0.95)
         cr.stroke()
 
         if draw_arrow:
-            # Drawn vector upload arrow (--survivor #7fb2ff) per DESIGN.md §8 (no emoji icons)
             ax = rect.x + 9.5
             ay = rect.y + rect.h / 2
             cr.set_source_rgba(0.498, 0.698, 1.000, 0.96)
             cr.set_line_width(1.4)
-            cr.set_line_cap(cairo.LINE_CAP_ROUND)
-            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+            cr.set_line_cap(cairo.LINE_CAP_SQUARE)
+            cr.set_line_join(cairo.LINE_JOIN_MITER)
             cr.move_to(ax, ay + 3.4)
-            cr.line_to(ax, ay - 3.2)
+            cr.line_to(ax, ay - 3.0)
             cr.move_to(ax - 2.6, ay - 0.6)
             cr.line_to(ax, ay - 3.4)
             cr.line_to(ax + 2.6, ay - 0.6)
@@ -958,7 +1009,7 @@ class RecordRenderer:
             text,
             text_cx,
             rect.y + rect.h / 2 + 0.2,
-            7.4,
+            7.2,
             fg,
             bold=True,
             tabular=True,
@@ -1078,22 +1129,26 @@ class MapCalloutRenderer:
         cr.restore()
 
     def _draw_idle_pill(self, cr: cairo.Context, rect: Rect) -> None:
-        _rounded_rect(cr, rect.x, rect.y, rect.w, rect.h, 8.0)
-        cr.set_source_rgba(*_ET_PANEL_2, 0.88)
+        cr.rectangle(rect.x, rect.y, rect.w, rect.h)
+        cr.set_source_rgba(*_ET_PANEL_2, 0.90)
         cr.fill_preserve()
-        cr.set_source_rgba(*_ET_BORDER_STR, 0.62)
+        cr.set_source_rgba(*_ET_BORDER_STR, 0.68)
         cr.set_line_width(1.0)
         cr.stroke()
 
-        _draw_diamond(cr, rect.x + 11.0, rect.y + rect.h / 2.0, 3.6, (*_ET_BLOOD, 0.98))
+        cr.rectangle(rect.x, rect.y, 2.0, rect.h)
+        cr.set_source_rgba(*_ET_LEARN, 0.95)
+        cr.fill()
+
+        _draw_diamond(cr, rect.x + 11.5, rect.y + rect.h / 2.0, 3.5, (*_ET_BLOOD, 0.98))
         label = f"CALLOUTS · Waiting · {self.config.map_picker_key}"
         _draw_layout_text(
             cr,
             label,
-            rect.x + 20.0,
+            rect.x + 20.5,
             rect.y + rect.h / 2.0 + 0.2,
             8.1,
-            (*_ET_DIM, 0.95),
+            (*_ET_TEXT, 0.92),
             font_family=self.config.font,
             bold=True,
             tabular=True,
@@ -1118,11 +1173,11 @@ class MapCalloutRenderer:
         bh = 14.5
         bx = right_x - bw
         by = center_y - bh / 2.0
-        _rounded_rect(cr, bx, by, bw, bh, 5.0)
+        cr.rectangle(bx, by, bw, bh)
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
         cr.set_source_rgba(*border)
-        cr.set_line_width(0.85)
+        cr.set_line_width(0.9)
         cr.stroke()
         _draw_layout_text(
             cr,
@@ -1145,6 +1200,11 @@ class MapCalloutRenderer:
         if variant is None or map_def is None or realm is None:
             return
 
+        # Flush --panel-2 header band docked to the top of the card (DESIGN.md v1.21 §5)
+        cr.rectangle(0.5, 0.5, self.layout.card_width - 1.0, rect.y + rect.h - 0.5)
+        cr.set_source_rgba(*_ET_PANEL_2, 0.88)
+        cr.fill()
+
         top_cy = rect.y + 8.5
         sub_cy = rect.y + 23.5
 
@@ -1156,7 +1216,7 @@ class MapCalloutRenderer:
                 top_cy,
                 "180°",
                 (*_ET_BLOOD, 0.24),
-                (*_ET_BLOOD, 0.92),
+                (*_ET_BLOOD, 0.96),
                 (*_ET_BRIGHT, 0.98),
             )
         if snap.realm_only:
@@ -1165,8 +1225,8 @@ class MapCalloutRenderer:
                 right_cursor,
                 top_cy,
                 "REALM · KP4/6",
-                (*_ET_PANEL_2, 0.92),
-                (*_ET_AMBER, 0.85),
+                (*_ET_PANEL, 0.94),
+                (*_ET_AMBER, 0.90),
                 (*_ET_AMBER, 0.98),
             )
         elif snap.variant_total > 1:
@@ -1175,8 +1235,8 @@ class MapCalloutRenderer:
                 right_cursor,
                 top_cy,
                 f"VAR {variant.label} · KP3",
-                (*_ET_PANEL_2, 0.92),
-                (*_ET_BORDER_STR, 0.72),
+                (*_ET_PANEL, 0.94),
+                (*_ET_BORDER_STR, 0.78),
                 (*_ET_TEXT, 0.95),
             )
 
@@ -1196,18 +1256,30 @@ class MapCalloutRenderer:
             max_width=max_title_w,
         )
 
-        # Brand micro-watermark on right of subtitle row, Realm + Orientation on left
-        wm_w = _draw_layout_text(
-            cr,
-            "ET",
-            rect.x + rect.w,
-            sub_cy,
-            6.5,
-            (*_ET_DIM, 0.50),
-            font_family=self.config.font,
-            bold=True,
-            align="right",
-        )
+        # Compact POI colour key on right (Main = --blood, Shack = --survivor, Gate = --good)
+        leg_x = rect.x + rect.w
+        for sw_col, sw_lbl in (
+            (_ET_GOOD, "G"),
+            (_ET_SURVIVOR, "S"),
+            (_ET_BLOOD, "M"),
+        ):
+            lw = _draw_layout_text(
+                cr,
+                sw_lbl,
+                leg_x,
+                sub_cy,
+                6.3,
+                (*_ET_DIM, 0.88),
+                font_family=self.config.font,
+                bold=True,
+                align="right",
+            )
+            leg_x -= lw + 2.5
+            cr.rectangle(leg_x - 5.0, sub_cy - 2.5, 5.0, 5.0)
+            cr.set_source_rgba(*sw_col, 0.96)
+            cr.fill()
+            leg_x -= 9.5
+
         sub_parts = [realm.short_name]
         if snap.orientation:
             sub_parts.append(snap.orientation)
@@ -1217,20 +1289,20 @@ class MapCalloutRenderer:
             sub_text,
             rect.x + 12.5,
             sub_cy,
-            7.2,
-            (*_ET_DIM, 0.92),
+            7.1,
+            (*_ET_DIM, 0.94),
             font_family=self.config.font,
             bold=False,
             tabular=True,
             align="left",
-            max_width=max(40.0, rect.w - 18.0 - wm_w),
+            max_width=max(40.0, leg_x - (rect.x + 14.0)),
         )
 
-        # Subtle header divider
-        cr.set_source_rgba(*_ET_BORDER, 0.85)
-        cr.set_line_width(0.8)
-        cr.move_to(rect.x, rect.y + rect.h - 0.5)
-        cr.line_to(rect.x + rect.w, rect.y + rect.h - 0.5)
+        # Shared 1 px --border seam under header
+        cr.set_source_rgba(*_ET_BORDER, 0.95)
+        cr.set_line_width(1.0)
+        cr.move_to(0.5, rect.y + rect.h)
+        cr.line_to(self.layout.card_width - 0.5, rect.y + rect.h)
         cr.stroke()
 
     def _draw_floor_dial(
@@ -1244,7 +1316,15 @@ class MapCalloutRenderer:
         snap = self.snapshot
         aspect_w, aspect_h = snap.variant.aspect if snap.variant else (1.0, 1.0)
 
-        ring_pad = 13.5
+        # Sharp 0 px --bg (#09090b) floor stage frame
+        cr.rectangle(box.x, box.y, box.w, box.h)
+        cr.set_source_rgba(*_ET_BG, 0.86)
+        cr.fill_preserve()
+        cr.set_source_rgba(*_ET_BORDER, 0.95)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        ring_pad = 14.0
         avail_w = max(40.0, box.w - ring_pad * 2.0)
         avail_h = max(40.0, box.h - ring_pad * 2.0)
         ratio = aspect_w / max(0.1, aspect_h)
@@ -1261,8 +1341,8 @@ class MapCalloutRenderer:
         cy = arena_y + arena_h / 2.0
 
         # 1. Clock dial ring around the map arena (12 fixed at top in --blood!)
-        rx_ring = arena_w / 2.0 + 7.2
-        ry_ring = arena_h / 2.0 + 7.2
+        rx_ring = arena_w / 2.0 + 7.4
+        ry_ring = arena_h / 2.0 + 7.4
         for hour in range(1, 13):
             theta = math.radians((hour % 12) * 30.0)
             dx = math.sin(theta)
@@ -1274,11 +1354,11 @@ class MapCalloutRenderer:
             hx = cx + dx * t
             hy = cy + dy * t
             if hour == 12:
-                _rounded_rect(cr, hx - 8.5, hy - 5.5, 17.0, 11.0, 4.0)
-                cr.set_source_rgba(*_ET_BLOOD, 0.22)
+                cr.rectangle(hx - 8.5, hy - 5.5, 17.0, 11.0)
+                cr.set_source_rgba(*_ET_BLOOD, 0.24)
                 cr.fill_preserve()
-                cr.set_source_rgba(*_ET_BLOOD, 0.85)
-                cr.set_line_width(0.8)
+                cr.set_source_rgba(*_ET_BLOOD, 0.92)
+                cr.set_line_width(0.9)
                 cr.stroke()
                 _draw_layout_text(
                     cr,
@@ -1298,13 +1378,13 @@ class MapCalloutRenderer:
                     hx,
                     hy + 0.1,
                     6.8,
-                    (*_ET_DIM, 0.88),
+                    (*_ET_DIM, 0.90),
                     font_family=self.config.font,
                     bold=hour in (3, 6, 9),
                     tabular=True,
                 )
 
-        # 2. Floor outline polygon (--bg 0.78 alpha + --border-strong 1.1px stroke)
+        # 2. Playable floor perimeter (--panel #111114 fill + --border-strong 1.3px stroke)
         if len(floor.outline) >= 3:
             cr.new_path()
             for idx, (ox, oy) in enumerate(floor.outline):
@@ -1315,56 +1395,75 @@ class MapCalloutRenderer:
                 else:
                     cr.line_to(px, py)
             cr.close_path()
-            cr.set_source_rgba(*_ET_BG, 0.78)
+            cr.set_source_rgba(*_ET_PANEL, 0.92)
             cr.fill_preserve()
 
-            # Subtle internal clock crosshair clipped to floor outline
+            # Dashed internal 12-6 & 9-3 quadrant crosshairs clipped to floor outline
             cr.save()
             cr.clip_preserve()
-            cr.set_source_rgba(*_ET_BORDER, 0.55)
-            cr.set_line_width(0.7)
+            cr.set_source_rgba(*_ET_BORDER, 0.80)
+            cr.set_line_width(0.8)
+            cr.set_dash([2.5, 3.5])
             cr.move_to(cx, arena_y)
             cr.line_to(cx, arena_y + arena_h)
             cr.move_to(arena_x, cy)
             cr.line_to(arena_x + arena_w, cy)
             cr.stroke()
+            cr.set_dash([])
             cr.restore()
 
-            cr.set_source_rgba(*_ET_BORDER_STR, 0.88)
-            cr.set_line_width(1.15)
+            cr.set_source_rgba(*_ET_BORDER_STR, 0.92)
+            cr.set_line_width(1.3)
             cr.stroke()
 
         if show_floor_tag and floor.label:
             tw, _ = _measure_layout_text(
-                cr, floor.label, 6.4, font_family=self.config.font, bold=True
+                cr, floor.label.upper(), 6.4, font_family=self.config.font, bold=True
             )
             tag_w = tw + 8.0
             tag_x = box.x + 2.0
-            tag_y = box.y + 1.0
-            _rounded_rect(cr, tag_x, tag_y, tag_w, 12.0, 4.0)
-            cr.set_source_rgba(*_ET_PANEL_2, 0.92)
+            tag_y = box.y + 2.0
+            cr.rectangle(tag_x, tag_y, tag_w, 12.0)
+            cr.set_source_rgba(*_ET_PANEL_2, 0.95)
             cr.fill_preserve()
-            cr.set_source_rgba(*_ET_LEARN, 0.75)
+            cr.set_source_rgba(*_ET_BORDER_STR, 0.80)
             cr.set_line_width(0.8)
             cr.stroke()
+            cr.rectangle(tag_x, tag_y + 10.4, tag_w, 1.6)
+            cr.set_source_rgba(*_ET_LEARN, 0.95)
+            cr.fill()
             _draw_layout_text(
                 cr,
-                floor.label,
+                floor.label.upper(),
                 tag_x + tag_w / 2.0,
-                tag_y + 6.1,
+                tag_y + 5.8,
                 6.4,
-                (*_ET_LEARN, 0.98),
+                (*_ET_BRIGHT, 0.96),
                 font_family=self.config.font,
                 bold=True,
             )
 
-        # 3. Structures (Main, Shack with Window & Pallet edges, Courtyard/Landmark, Gates)
+        # 3. Color-coded POI structures (Main = --blood, Shack = --survivor + window/pallet, Gate = --good).
+        #    Collect callout indices already represented by color-coded Main/Shack/Gate structures
+        #    so only smaller orientation landmarks & stairs need spelled-out text pills!
+        suppressed_callouts: set[int] = set()
         for st in floor.structures:
-            self._draw_structure(cr, st, floor.callouts, arena_x, arena_y, arena_w, arena_h)
+            self._draw_structure(
+                cr,
+                st,
+                floor.callouts,
+                suppressed_callouts,
+                arena_x,
+                arena_y,
+                arena_w,
+                arena_h,
+            )
 
-        # 4. Callout pins & high-contrast pills
+        # 4. Orientation landmark & stairs pins ({clock} · {short}) with leader lines when nudged
         placed_pills: list[tuple[float, float, float, float]] = []
-        for co in floor.callouts:
+        for idx, co in enumerate(floor.callouts):
+            if idx in suppressed_callouts:
+                continue
             self._draw_callout_pin(
                 cr, co, arena_x, arena_y, arena_w, arena_h, placed_pills
             )
@@ -1374,6 +1473,7 @@ class MapCalloutRenderer:
         cr: cairo.Context,
         st: StructureDef,
         callouts: tuple[CalloutDef, ...],
+        suppressed_callouts: set[int],
         ax: float,
         ay: float,
         aw: float,
@@ -1387,34 +1487,43 @@ class MapCalloutRenderer:
                 gny = st.rect[1] + st.rect[3] / 2.0
             else:
                 return
+
+            gate_clock: int | None = None
+            for idx, co in enumerate(callouts):
+                if co.role == "gate" and math.hypot(co.x - gnx, co.y - gny) < 0.16:
+                    suppressed_callouts.add(idx)
+                    if gate_clock is None:
+                        gate_clock = co.clock
+
             gx = ax + gnx * aw
             gy = ay + gny * ah
             odx, ody = gnx - 0.5, gny - 0.5
             omag = math.hypot(odx, ody)
             if omag > 1e-4:
-                gx += (odx / omag) * 4.5
-                gy += (ody / omag) * 4.5
-            if any(
-                co.role == "gate" and abs((ax + co.x * aw) - gx) < 22.0 and abs((ay + co.y * ah) - gy) < 12.0
-                for co in callouts
-            ):
-                return
-            gs = 11.0
-            _rounded_rect(cr, gx - gs / 2.0, gy - gs / 2.0, gs, gs, 3.0)
-            cr.set_source_rgba(*_ET_PANEL_2, 0.95)
+                gx += (odx / omag) * 4.0
+                gy += (ody / omag) * 4.0
+
+            gate_txt = str(gate_clock) if gate_clock is not None else (st.label or "G")
+            gw = 14.0 if len(gate_txt) >= 2 else 11.5
+            gh = 11.5
+            cr.rectangle(gx - gw / 2.0, gy - gh / 2.0, gw, gh)
+            cr.set_source_rgba(*_ET_BG, 0.96)
             cr.fill_preserve()
-            cr.set_source_rgba(*_ET_GOOD, 0.92)
-            cr.set_line_width(1.1)
+            cr.set_source_rgba(*_ET_GOOD, 0.22)
+            cr.fill_preserve()
+            cr.set_source_rgba(*_ET_GOOD, 0.95)
+            cr.set_line_width(1.15)
             cr.stroke()
             _draw_layout_text(
                 cr,
-                st.label or "G",
+                gate_txt,
                 gx,
                 gy + 0.1,
                 6.4,
-                (*_ET_GOOD, 0.98),
+                (*_ET_GOOD, 1.0),
                 font_family=self.config.font,
                 bold=True,
+                tabular=True,
             )
             return
 
@@ -1427,33 +1536,45 @@ class MapCalloutRenderer:
         rh = max(8.0, st.rect[3] * ah)
         scx = st.rect[0] + st.rect[2] / 2.0
         scy = st.rect[1] + st.rect[3] / 2.0
-        has_center_callout = any(math.hypot(co.x - scx, co.y - scy) < 0.085 for co in callouts)
+
+        matched_clock: int | None = None
+        if st.kind in ("main", "shack"):
+            for idx, co in enumerate(callouts):
+                inside = (
+                    (st.rect[0] - 0.04) <= co.x <= (st.rect[0] + st.rect[2] + 0.04)
+                    and (st.rect[1] - 0.04) <= co.y <= (st.rect[1] + st.rect[3] + 0.04)
+                )
+                if co.role == st.kind or (inside and math.hypot(co.x - scx, co.y - scy) < 0.12):
+                    suppressed_callouts.add(idx)
+                    if matched_clock is None:
+                        matched_clock = co.clock
 
         if st.kind == "main":
-            _rounded_rect(cr, rx, ry, rw, rh, 3.5)
-            cr.set_source_rgba(*_ET_PANEL_HI, 0.92)
+            cr.rectangle(rx, ry, rw, rh)
+            cr.set_source_rgba(*_ET_PANEL_HI, 0.94)
             cr.fill_preserve()
-            cr.set_source_rgba(*_ET_BLOOD, 0.92)
-            cr.set_line_width(1.25)
+            cr.set_source_rgba(*_ET_BLOOD, 0.95)
+            cr.set_line_width(1.35)
             cr.stroke()
-            if not has_center_callout and st.label and rw >= 26.0:
+            badge_txt = str(matched_clock) if matched_clock is not None else ""
+            if badge_txt:
                 _draw_layout_text(
                     cr,
-                    st.label,
+                    badge_txt,
                     rx + rw / 2.0,
-                    ry + rh / 2.0,
-                    6.8,
-                    (*_ET_BRIGHT, 0.94),
+                    ry + rh / 2.0 + 0.1,
+                    7.2,
+                    (*_ET_BLOOD, 0.98),
                     font_family=self.config.font,
                     bold=True,
-                    max_width=rw - 4.0,
+                    tabular=True,
                 )
         elif st.kind == "shack":
-            _rounded_rect(cr, rx, ry, rw, rh, 2.8)
+            cr.rectangle(rx, ry, rw, rh)
             cr.set_source_rgba(*_ET_SURVIVOR, 0.18)
             cr.fill_preserve()
-            cr.set_source_rgba(*_ET_SURVIVOR, 0.90)
-            cr.set_line_width(1.2)
+            cr.set_source_rgba(*_ET_SURVIVOR, 0.94)
+            cr.set_line_width(1.3)
             cr.stroke()
 
             if st.window:
@@ -1464,32 +1585,40 @@ class MapCalloutRenderer:
                 self._draw_wall_marker(
                     cr, rx, ry, rw, rh, st.pallet, is_window=False
                 )
-            if not has_center_callout and st.label and rw >= 24.0:
+            if matched_clock is not None and rw >= 16.0 and rh >= 12.0:
                 _draw_layout_text(
                     cr,
-                    st.label,
+                    str(matched_clock),
                     rx + rw / 2.0,
-                    ry + rh / 2.0,
-                    6.0,
-                    (*_ET_SURVIVOR, 0.92),
+                    ry + rh / 2.0 + 0.1,
+                    6.5,
+                    (*_ET_SURVIVOR, 0.98),
                     font_family=self.config.font,
                     bold=True,
+                    tabular=True,
                 )
         else:
-            # courtyard / landmark
-            _rounded_rect(cr, rx, ry, rw, rh, 3.0)
-            cr.set_source_rgba(*_ET_PANEL_2, 0.84)
+            # courtyard / secondary landmark footprint (dashed for open courtyards)
+            cr.rectangle(rx, ry, rw, rh)
+            cr.set_source_rgba(*_ET_PANEL_2, 0.86)
             cr.fill_preserve()
-            cr.set_source_rgba(*_ET_BORDER_STR, 0.72)
-            cr.set_line_width(0.95)
+            if st.kind == "courtyard":
+                cr.set_dash([3.0, 2.5])
+            cr.set_source_rgba(*_ET_BORDER_STR, 0.75)
+            cr.set_line_width(1.0)
             cr.stroke()
+            cr.set_dash([])
+            has_center_callout = any(
+                idx not in suppressed_callouts and math.hypot(co.x - scx, co.y - scy) < 0.085
+                for idx, co in enumerate(callouts)
+            )
             if not has_center_callout and st.label and rw >= 26.0:
                 _draw_layout_text(
                     cr,
                     st.label,
                     rx + rw / 2.0,
                     ry + rh / 2.0,
-                    6.3,
+                    6.2,
                     (*_ET_DIM, 0.88),
                     font_family=self.config.font,
                     bold=True,
@@ -1508,53 +1637,52 @@ class MapCalloutRenderer:
         is_window: bool,
     ) -> None:
         side = edge.strip().upper()[:1]
-        span = 0.48 if is_window else 0.42
+        span = 0.44 if is_window else 0.40
+        nx, ny = 0.0, 0.0
         if side in ("N", "S"):
             seg = max(5.0, rw * span)
             x0 = rx + (rw - seg) / 2.0
             y0 = ry if side == "N" else ry + rh
             x1, y1 = x0 + seg, y0
+            ny = -1.0 if side == "N" else 1.0
         elif side in ("W", "E"):
             seg = max(5.0, rh * span)
             x0 = rx if side == "W" else rx + rw
             y0 = ry + (rh - seg) / 2.0
             x1, y1 = x0, y0 + seg
+            nx = -1.0 if side == "W" else 1.0
         else:
             return
 
         cr.save()
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        # Dark gap cut in shack wall
-        cr.set_source_rgba(*_ET_BG, 0.96)
+        # Cut dark opening in shack wall (matches CalloutMapSvg.jsx ShackMarkers)
+        cr.set_source_rgba(*_ET_PANEL, 0.98)
         cr.set_line_width(3.6)
+        cr.set_line_cap(cairo.LINE_CAP_BUTT)
         cr.move_to(x0, y0)
         cr.line_to(x1, y1)
         cr.stroke()
 
         if is_window:
-            # Bright cyan/white window vault bar
-            cr.set_source_rgba(*_ET_LEARN, 0.98)
-            cr.set_line_width(2.5)
-            cr.move_to(x0, y0)
-            cr.line_to(x1, y1)
-            cr.stroke()
-            cr.set_source_rgba(*_ET_BRIGHT, 0.95)
-            cr.set_line_width(1.1)
+            # Crisp bright white window vault sill
+            cr.set_source_rgba(*_ET_BRIGHT, 0.98)
+            cr.set_line_width(2.2)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.move_to(x0, y0)
             cr.line_to(x1, y1)
             cr.stroke()
         else:
-            # Amber / --blood pallet bar
-            cr.set_source_rgba(*_ET_BLOOD, 0.92)
-            cr.set_line_width(2.8)
-            cr.move_to(x0, y0)
-            cr.line_to(x1, y1)
+            # Angled --survivor pallet plank + doorway posts so pallet vs window is unmistakable
+            cr.set_source_rgba(*_ET_SURVIVOR, 0.98)
+            cr.set_line_width(1.9)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.move_to(x0 - nx * 1.6, y0 - ny * 1.6)
+            cr.line_to(x1 + nx * 2.2, y1 + ny * 2.2)
             cr.stroke()
-            cr.set_source_rgba(*_ET_AMBER, 0.98)
-            cr.set_line_width(1.6)
-            cr.move_to(x0, y0)
-            cr.line_to(x1, y1)
-            cr.stroke()
+            for px_post, py_post in ((x0, y0), (x1, y1)):
+                cr.new_path()
+                cr.arc(px_post, py_post, 1.3, 0, 2 * math.pi)
+                cr.fill()
         cr.restore()
 
     def _draw_callout_pin(
@@ -1569,21 +1697,25 @@ class MapCalloutRenderer:
     ) -> None:
         px = ax + co.x * aw
         py = ay + co.y * ah
-        rgb = _role_rgb(co.role)
+        stroke_rgb = _ET_BORDER_STR if co.role == "landmark" else _role_rgb(co.role)
 
-        label = format_callout_pin_text(co.clock, co.short or co.label)
+        clean_short = format_callout_pin_text(co.clock, co.short or co.label)
+        # Split "{clock} {short}" into "{clock} · {short}" matching CalloutMapSvg.jsx
+        parts = clean_short.split(" ", 1)
+        hour_txt = parts[0]
+        name_txt = parts[1] if len(parts) > 1 else ""
+        full_label = f"{hour_txt} · {name_txt}" if name_txt else hour_txt
+
         font_sz = 6.5 if aw < 170.0 else 6.8
         tw, th = _measure_layout_text(
-            cr, label, font_sz, font_family=self.config.font, bold=True, tabular=True
+            cr, full_label, font_sz, font_family=self.config.font, bold=True, tabular=True
         )
-        dot_space = 7.0
-        pw = min(aw - 4.0, tw + dot_space + 6.5)
+        pw = min(aw - 4.0, tw + 8.0)
         ph = max(11.5, th + 2.6)
 
         bx = max(ax + 1.5, min(ax + aw - pw - 1.5, px - pw / 2.0))
         by = max(ay + 1.5, min(ay + ah - ph - 1.5, py - ph / 2.0))
 
-        # Light vertical nudge if colliding with an already placed callout pill
         for ox, oy, ow, oh in placed_pills:
             if bx < ox + ow + 1.0 and bx + pw + 1.0 > ox and by < oy + oh + 1.0 and by + ph + 1.0 > oy:
                 down_y = oy + oh + 1.5
@@ -1595,32 +1727,43 @@ class MapCalloutRenderer:
 
         placed_pills.append((bx, by, pw, ph))
 
-        _rounded_rect(cr, bx, by, pw, ph, 4.0)
-        cr.set_source_rgba(*_ET_BG, 0.88)
+        # Leader line + anchor dot if nudged away from true coordinate (CalloutMapSvg.jsx)
+        pcx = bx + pw / 2.0
+        pcy = by + ph / 2.0
+        if math.hypot(pcx - px, pcy - py) > 5.5:
+            cr.set_source_rgba(*stroke_rgb, 0.72)
+            cr.set_line_width(0.85)
+            cr.move_to(px, py)
+            cr.line_to(pcx, pcy)
+            cr.stroke()
+            cr.rectangle(px - 1.4, py - 1.4, 2.8, 2.8)
+            cr.fill()
+
+        # Sharp 0 px high-contrast pin on #09090b ground
+        cr.rectangle(bx, by, pw, ph)
+        cr.set_source_rgba(*_ET_BG, 0.94)
         cr.fill_preserve()
-        cr.set_source_rgba(*rgb, 0.58 if co.role != "landmark" else 0.34)
-        cr.set_line_width(0.85)
+        cr.set_source_rgba(*stroke_rgb, 0.88 if co.role != "landmark" else 0.72)
+        cr.set_line_width(0.95)
         cr.stroke()
 
-        dot_x = bx + 4.8
-        dot_y = by + ph / 2.0
-        cr.new_path()
-        cr.arc(dot_x, dot_y, 2.0, 0, 2 * math.pi)
-        cr.set_source_rgba(*rgb, 0.98)
-        cr.fill()
+        if co.role != "landmark":
+            cr.rectangle(bx, by, 1.8, ph)
+            cr.set_source_rgba(*stroke_rgb, 0.96)
+            cr.fill()
 
         _draw_layout_text(
             cr,
-            label,
-            bx + 8.8,
-            dot_y + 0.1,
+            full_label,
+            bx + pw / 2.0,
+            pcy + 0.1,
             font_sz,
             (*_ET_BRIGHT, 0.97),
             font_family=self.config.font,
             bold=True,
             tabular=True,
-            align="left",
-            max_width=max(16.0, pw - 11.0),
+            align="center",
+            max_width=max(16.0, pw - 5.0),
         )
 
     def _draw_picker(self, cr: cairo.Context) -> None:
@@ -1629,12 +1772,12 @@ class MapCalloutRenderer:
             return
         snap = self.snapshot
 
-        # Input bar (--panel-2 + --focus #f7f7f9 border)
-        _rounded_rect(cr, in_rect.x, in_rect.y, in_rect.w, in_rect.h, 6.0)
-        cr.set_source_rgba(*_ET_PANEL_2, 0.96)
+        # Sharp 0 px input bar (--panel-2 + --focus #f7f7f9 border)
+        cr.rectangle(in_rect.x, in_rect.y, in_rect.w, in_rect.h)
+        cr.set_source_rgba(*_ET_PANEL_2, 0.97)
         cr.fill_preserve()
-        cr.set_source_rgba(*_ET_BRIGHT, 0.86)
-        cr.set_line_width(1.05)
+        cr.set_source_rgba(*_ET_BRIGHT, 0.88)
+        cr.set_line_width(1.0)
         cr.stroke()
 
         query_txt = f"▸ {snap.picker_query}_" if snap.picker_query else "▸ Type map or realm…"
@@ -1657,35 +1800,38 @@ class MapCalloutRenderer:
             in_rect.x + in_rect.w - 6.5,
             in_rect.y + in_rect.h / 2.0 - 0.5,
             6.7,
-            (*_ET_DIM, 0.82),
+            (*_ET_DIM, 0.85),
             font_family=self.config.font,
             bold=True,
             tabular=True,
             align="right",
         )
 
-        # Remaining timeout progress bar along bottom edge of input bar
+        # Remaining timeout progress bar flush along bottom edge of input bar
         frac = max(0.0, min(1.0, snap.picker_remaining / max(0.1, snap.picker_timeout)))
         if frac > 0.01:
-            bar_w = (in_rect.w - 8.0) * frac
-            cr.set_source_rgba(*_ET_LEARN, 0.90)
-            cr.set_line_width(1.6)
-            cr.set_line_cap(cairo.LINE_CAP_ROUND)
-            cr.move_to(in_rect.x + 4.0, in_rect.y + in_rect.h - 1.6)
-            cr.line_to(in_rect.x + 4.0 + bar_w, in_rect.y + in_rect.h - 1.6)
-            cr.stroke()
+            bar_w = in_rect.w * frac
+            cr.rectangle(in_rect.x, in_rect.y + in_rect.h - 2.0, bar_w, 2.0)
+            cr.set_source_rgba(*_ET_LEARN, 0.95)
+            cr.fill()
 
-        # Filtered match rows [1]..[5]
+        # Contiguous 0 px tiled match rows [1]..[5] sharing 1 px --border seams
         items = snap.picker_items
         if not items and self.layout.picker_row_rects:
             r0 = self.layout.picker_row_rects[0]
+            cr.rectangle(r0.x, r0.y, r0.w, r0.h)
+            cr.set_source_rgba(*_ET_PANEL, 0.94)
+            cr.fill_preserve()
+            cr.set_source_rgba(*_ET_BORDER, 0.92)
+            cr.set_line_width(0.85)
+            cr.stroke()
             _draw_layout_text(
                 cr,
                 "No matching maps",
                 r0.x + 6.0,
                 r0.y + r0.h / 2.0,
                 7.3,
-                (*_ET_DIM, 0.85),
+                (*_ET_DIM, 0.88),
                 font_family=self.config.font,
                 bold=False,
                 align="left",
@@ -1694,21 +1840,25 @@ class MapCalloutRenderer:
 
         for idx, (item, r_rect) in enumerate(zip(items, self.layout.picker_row_rects)):
             is_top = idx == 0
-            _rounded_rect(cr, r_rect.x, r_rect.y, r_rect.w, r_rect.h, 4.5)
-            cr.set_source_rgba(*(_ET_PANEL_HI if is_top else _ET_PANEL_2), 0.92 if is_top else 0.72)
+            cr.rectangle(r_rect.x, r_rect.y, r_rect.w, r_rect.h)
+            cr.set_source_rgba(*(_ET_PANEL_HI if is_top else _ET_PANEL), 0.95 if is_top else 0.90)
             cr.fill_preserve()
-            cr.set_source_rgba(*(_ET_LEARN if is_top else _ET_BORDER), 0.65 if is_top else 0.75)
-            cr.set_line_width(0.8)
+            cr.set_source_rgba(*_ET_BORDER, 0.92)
+            cr.set_line_width(0.85)
             cr.stroke()
+            if is_top:
+                cr.rectangle(r_rect.x, r_rect.y, 2.2, r_rect.h)
+                cr.set_source_rgba(*_ET_LEARN, 0.98)
+                cr.fill()
 
             row_text = f"[{idx + 1}] {item.map_name} · {item.realm_short}"
             _draw_layout_text(
                 cr,
                 row_text,
-                r_rect.x + 6.0,
+                r_rect.x + 6.5,
                 r_rect.y + r_rect.h / 2.0 + 0.1,
                 7.3,
-                (*(_ET_BRIGHT if is_top else _ET_TEXT), 0.96 if is_top else 0.88),
+                (*(_ET_BRIGHT if is_top else _ET_TEXT), 0.98 if is_top else 0.90),
                 font_family=self.config.font,
                 bold=is_top,
                 tabular=True,

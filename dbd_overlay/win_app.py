@@ -48,7 +48,12 @@ from .platform_windows import (
     list_monitors,
 )
 from .position import ANCHORS, resolve_origin
-from .recorder import RecordSnapshot, RecordState, count_queued_uploads
+from .recorder import (
+    RecordSnapshot,
+    RecordState,
+    count_queued_uploads,
+    format_min_threshold_badge,
+)
 from .render import (
     ChaseRenderer,
     HistoryRenderer,
@@ -762,7 +767,7 @@ class WinDbdOverlayApp:
                 self.record_state.mark_stopped()
             return
         if action == "start":
-            ok, err = self.obs_recorder.start()
+            ok, err = self.obs_recorder.start(min_seconds=self.config.record_min_seconds)
             if ok:
                 self.record_state.mark_started()
                 if manual:
@@ -770,8 +775,18 @@ class WinDbdOverlayApp:
             else:
                 self.record_state.mark_stopped(status=err)
         else:
-            self.obs_recorder.stop(wait=False)
+            min_sec = self.config.record_min_seconds
+            short_clip = min_sec > 0 and self.record_state.current_elapsed() < min_sec
+            discarded = self.obs_recorder.stop(
+                wait=False,
+                discard=short_clip,
+                min_seconds=min_sec,
+            )
             self.record_state.mark_stopped()
+            if discarded or short_clip:
+                badge = format_min_threshold_badge(min_sec)
+                self.audio_monitor.set_hint(badge, 8.0)
+                self.record_state.audio_hint = badge
             if manual:
                 self.audio_monitor.notify_manual_toggle(False)
 
@@ -842,7 +857,7 @@ class WinDbdOverlayApp:
         win = tk.Toplevel(self._root)
         win.title("Entity Tracker · Desktop Overlays")
         win.configure(bg="#09090b")
-        win.geometry("540x620")
+        win.geometry("540x680")
         self._settings_win = win
 
         style = ttk.Style(win)
@@ -851,19 +866,15 @@ class WinDbdOverlayApp:
         style.configure("ET.TLabel", background="#111114", foreground="#dedee3", font=("Segoe UI", 10))
         style.configure("ETHead.TLabel", background="#09090b", foreground="#f7f7f9", font=("Segoe UI", 13, "bold"))
 
-        tk.Label(
-            win,
-            text="◆ ENTITY TRACKER · DESKTOP OVERLAYS",
-            bg="#09090b",
-            fg="#f7f7f9",
-            font=("Segoe UI", 11, "bold"),
-            anchor="w",
-            padx=16,
-            pady=12,
-        ).pack(fill="x")
+        topbar = tk.Frame(win, bg="#0a0a0c", padx=16, pady=10, highlightbackground="#26262c", highlightthickness=1)
+        topbar.pack(fill="x")
+        tk.Label(topbar, text="◆", bg="#0a0a0c", fg="#ff334b", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(0, 6))
+        tk.Label(topbar, text="ENTITY", bg="#0a0a0c", fg="#f7f7f9", font=("Segoe UI", 11, "bold")).pack(side="left")
+        tk.Label(topbar, text="TRACKER", bg="#0a0a0c", fg="#ff334b", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(4, 10))
+        tk.Label(topbar, text="DESKTOP OVERLAYS", bg="#0a0a0c", fg="#9d9da9", font=("Segoe UI", 9, "bold")).pack(side="left")
 
         card = tk.Frame(win, bg="#111114", padx=16, pady=12, highlightbackground="#26262c", highlightthickness=1)
-        card.pack(fill="both", expand=True, padx=16, pady=6)
+        card.pack(fill="both", expand=True, padx=0, pady=0)
 
         toggles = [
             ("Show Recent Form strip (Entity Tracker API)", "show_history"),
@@ -911,6 +922,34 @@ class WinDbdOverlayApp:
             orient="horizontal",
             variable=sc_var,
             command=_on_sc,
+            bg="#111114",
+            fg="#f7f7f9",
+            troughcolor="#232328",
+            highlightthickness=0,
+        ).pack(fill="x")
+
+        # Short-recording auto-delete threshold (minutes)
+        tk.Label(
+            card,
+            text="Auto-delete clips shorter than (minutes, 0 = off)",
+            bg="#111114",
+            fg="#9d9da9",
+            anchor="w",
+        ).pack(fill="x", pady=(8, 0))
+        min_rec_var = tk.DoubleVar(value=round(self.config.record_min_seconds / 60.0, 1))
+
+        def _on_min_rec(val):
+            self.config.record_min_seconds = int(round(float(val) * 60.0))
+            self._save_now()
+
+        tk.Scale(
+            card,
+            from_=0.0,
+            to=10.0,
+            resolution=0.5,
+            orient="horizontal",
+            variable=min_rec_var,
+            command=_on_min_rec,
             bg="#111114",
             fg="#f7f7f9",
             troughcolor="#232328",
@@ -1011,7 +1050,7 @@ class WinDbdOverlayApp:
                 padx=8,
             ).pack(side="left")
 
-        foot = tk.Frame(win, bg="#09090b", padx=16, pady=10)
+        foot = tk.Frame(win, bg="#111114", padx=16, pady=10, highlightbackground="#26262c", highlightthickness=1)
         foot.pack(fill="x")
         tk.Button(foot, text="Quit Overlay", command=self.quit, bg="#3d1018", fg="#f7f7f9", relief="flat", padx=12, pady=4).pack(side="right", padx=(8, 0))
         tk.Button(foot, text="Hide Settings", command=win.destroy, bg="#18181c", fg="#dedee3", relief="flat", padx=12, pady=4).pack(side="right")

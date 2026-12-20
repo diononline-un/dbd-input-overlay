@@ -454,6 +454,9 @@ class WinAudioAutoMonitor:
             self._hint = ""
             return ""
 
+    def set_hint(self, text: str, duration: float = 8.0) -> None:
+        self._set_hint(text, duration)
+
     def _set_hint(self, text: str, duration: float = 8.0) -> None:
         with self._lock:
             self._hint = text

@@ -54,6 +54,7 @@ record_margin = 16
 record_toggle_key = "F4"
 record_warn_minutes = 10
 record_idle_remind_sec = 120
+record_min_seconds = 180 # 0 = keep all; 180 = auto-delete clips shorter than 3 minutes
 record_mic = "default_input"
 record_auto_audio = false
 record_auto_start = "prelobby" # prelobby, loadscreen

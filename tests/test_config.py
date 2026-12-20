@@ -97,6 +97,7 @@ class ConfigTests(unittest.TestCase):
                 record_toggle_key="F8",
                 record_warn_minutes=12,
                 record_idle_remind_sec=180,
+                record_min_seconds=240,
                 record_mic="default_input",
                 record_auto_audio=True,
                 record_auto_start="loadscreen",
@@ -125,6 +126,7 @@ class ConfigTests(unittest.TestCase):
                 'chase_anchor = "diagonal"\nchase_toggle_key = "F99"\nchase_limit = 99\n'
                 'record_anchor = "diagonal"\nrecord_toggle_key = "F0"\n'
                 "record_warn_minutes = 999\nrecord_idle_remind_sec = 2\n"
+                "record_min_minutes = 2.5\n"
                 'map_anchor = "diagonal"\nmap_picker_key = "F99"\nmap_scale = 5.0\n',
                 encoding="utf-8",
             )
@@ -142,6 +144,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.record_toggle_key, "F4")
             self.assertEqual(cfg.record_warn_minutes, 60)
             self.assertEqual(cfg.record_idle_remind_sec, 15)
+            self.assertEqual(cfg.record_min_seconds, 150)
             self.assertEqual(cfg.map_anchor, "bottom-right")
             self.assertEqual(cfg.map_picker_key, "F5")
             self.assertEqual(cfg.map_scale, 2.0)

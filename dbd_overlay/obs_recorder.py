@@ -7,6 +7,7 @@ import os
 import socket
 import struct
 import threading
+import time
 import urllib.parse
 import uuid
 from pathlib import Path
@@ -232,6 +233,7 @@ class ObsRecorder:
         self.base_dir = base_dir or default_dbd_video_dir()
         self.queue_dir = self.base_dir / "queue"
         self._running = False
+        self._started_at: float | None = None
         self._lock = threading.Lock()
 
     def is_running(self) -> bool:
@@ -241,7 +243,14 @@ class ObsRecorder:
     def poll_unexpected_exit(self) -> int | None:
         return None
 
-    def start(self, monitor: str = "", mic_source: str = "") -> tuple[bool, str]:
+    def start(
+        self,
+        monitor: str = "",
+        mic_source: str = "",
+        *,
+        min_seconds: int = 0,
+    ) -> tuple[bool, str]:
+        _ = (monitor, mic_source, min_seconds)
         try:
             status = obs_ws_request(
                 "GetRecordStatus",
@@ -256,20 +265,45 @@ class ObsRecorder:
                 )
             with self._lock:
                 self._running = True
+                self._started_at = time.monotonic()
             return True, ""
         except ObsWsError as exc:
             with self._lock:
                 self._running = False
+                self._started_at = None
             return False, str(exc)
 
-    def stop(self, *, wait: bool = False) -> None:
+    def stop(
+        self,
+        *,
+        wait: bool = False,
+        discard: bool = False,
+        min_seconds: int = 0,
+    ) -> bool:
+        with self._lock:
+            started_at = self._started_at
+            self._started_at = None
+
+        should_discard = bool(discard) or (
+            min_seconds > 0
+            and started_at is not None
+            and (time.monotonic() - started_at) < min_seconds
+        )
+
         def _do_stop() -> None:
             try:
-                obs_ws_request(
+                resp = obs_ws_request(
                     "StopRecord",
                     url=self.url,
                     password=self.password,
                 )
+                if should_discard:
+                    out_path = str(resp.get("outputPath") or "").strip()
+                    if out_path:
+                        try:
+                            Path(out_path).unlink(missing_ok=True)
+                        except OSError:
+                            pass
             except ObsWsError:
                 pass
             finally:
@@ -280,3 +314,4 @@ class ObsRecorder:
             _do_stop()
         else:
             threading.Thread(target=_do_stop, name="obs-stop", daemon=True).start()
+        return should_discard

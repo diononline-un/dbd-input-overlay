@@ -22,6 +22,7 @@ from .chase import F_KEYS
 DEFAULT_MIC_SOURCE = "default_input"
 DEFAULT_WARN_MINUTES = 10
 DEFAULT_IDLE_REMIND_SECONDS = 120
+DEFAULT_MIN_RECORD_SECONDS = 180
 PULSE_PERIOD_SECONDS = 2.2
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm"}
 
@@ -59,6 +60,17 @@ def format_clock(seconds: float) -> str:
     total = max(0, int(seconds))
     minutes, secs = divmod(total, 60)
     return f"{minutes:02d}:{secs:02d}"
+
+
+def format_min_threshold_badge(min_seconds: int) -> str:
+    sec = max(0, int(min_seconds))
+    if sec <= 0:
+        return ""
+    if sec % 60 == 0:
+        return f"DEL <{sec // 60}M"
+    if sec >= 60 and sec % 30 == 0:
+        return f"DEL <{sec / 60.0:.1f}M"
+    return f"DEL <{sec}S"
 
 
 def default_dbd_video_dir() -> Path:
@@ -317,6 +329,12 @@ class RecordState:
     @property
     def running(self) -> bool:
         return self._started_at is not None
+
+    def current_elapsed(self, now: float | None = None) -> float:
+        if self._started_at is None:
+            return 0.0
+        ts = time.monotonic() if now is None else now
+        return max(0.0, ts - self._started_at)
 
     def handle_modifier(self, name: str, pressed: bool, source: str = "default") -> None:
         if pressed:
@@ -592,6 +610,8 @@ class GsrRecorder:
         self.post_save_script = post_save_script or default_hook
         self._proc: subprocess.Popen | None = None
         self._log_handle = None
+        self._output_file: Path | None = None
+        self._started_at: float | None = None
         self._stopping = False
         self._lock = threading.Lock()
 
@@ -607,10 +627,18 @@ class GsrRecorder:
             if code is None:
                 return None
             self._proc = None
+            self._output_file = None
+            self._started_at = None
             self._close_log()
             return code
 
-    def start(self, monitor: str, mic_source: str = DEFAULT_MIC_SOURCE) -> tuple[bool, str]:
+    def start(
+        self,
+        monitor: str,
+        mic_source: str = DEFAULT_MIC_SOURCE,
+        *,
+        min_seconds: int = 0,
+    ) -> tuple[bool, str]:
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return True, ""
@@ -663,6 +691,8 @@ class GsrRecorder:
 
             self._close_log()
             log_path = self.state_dir / "gsr.log"
+            proc_env = os.environ.copy()
+            proc_env["DBD_MIN_DURATION_SEC"] = str(max(0, int(min_seconds)))
             try:
                 self._log_handle = log_path.open("w", encoding="utf-8")
                 self._proc = subprocess.Popen(
@@ -670,23 +700,50 @@ class GsrRecorder:
                     stdin=subprocess.DEVNULL,
                     stdout=self._log_handle,
                     stderr=subprocess.STDOUT,
+                    env=proc_env,
                     start_new_session=True,
                 )
+                self._output_file = output_file
+                self._started_at = time.monotonic()
                 self._stopping = False
             except OSError as exc:
                 self._close_log()
                 return False, f"GSR-Start fehlgeschlagen: {exc}"
             return True, ""
 
-    def stop(self, *, wait: bool = False) -> None:
+    def stop(
+        self,
+        *,
+        wait: bool = False,
+        discard: bool = False,
+        min_seconds: int = 0,
+    ) -> bool:
         with self._lock:
             proc = self._proc
             if proc is None:
-                return
+                return False
+            output_file = self._output_file
+            started_at = self._started_at
             self._proc = None
+            self._output_file = None
+            self._started_at = None
             self._stopping = True
             log_handle = self._log_handle
             self._log_handle = None
+
+        should_discard = bool(discard) or (
+            min_seconds > 0
+            and started_at is not None
+            and (time.monotonic() - started_at) < min_seconds
+        )
+        discard_marker: Path | None = None
+        if should_discard and output_file is not None:
+            discard_marker = output_file.with_name(output_file.name + ".discard")
+            try:
+                discard_marker.parent.mkdir(parents=True, exist_ok=True)
+                discard_marker.write_bytes(b"1")
+            except OSError:
+                pass
 
         def _finalize() -> None:
             try:
@@ -702,6 +759,17 @@ class GsrRecorder:
             except OSError:
                 pass
             finally:
+                if should_discard and output_file is not None:
+                    for path in (
+                        output_file,
+                        discard_marker,
+                        self.queue_dir / output_file.name,
+                    ):
+                        if path is not None:
+                            try:
+                                path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
                 if log_handle is not None:
                     try:
                         log_handle.close()
@@ -714,6 +782,7 @@ class GsrRecorder:
             _finalize()
         else:
             threading.Thread(target=_finalize, name="gsr-stop", daemon=True).start()
+        return should_discard
 
     def _close_log(self) -> None:
         if self._log_handle is not None:
@@ -784,6 +853,9 @@ class AudioAutoMonitor:
                 return self._hint
             self._hint = ""
             return ""
+
+    def set_hint(self, text: str, duration: float = 8.0) -> None:
+        self._set_hint(text, duration)
 
     def _set_hint(self, text: str, duration: float = 8.0) -> None:
         with self._lock:

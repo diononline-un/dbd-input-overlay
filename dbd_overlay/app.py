@@ -72,6 +72,7 @@ from .recorder import (  # noqa: E402
     RecordSnapshot,
     RecordState,
     count_queued_uploads,
+    format_min_threshold_badge,
 )
 from .render import (  # noqa: E402
     ChaseRenderer,
@@ -1014,7 +1015,11 @@ class DbdOverlayApp:
 
         if action == "start":
             target = self.config.output or _active_output_name() or "DP-1"
-            ok, err = self.gsr_recorder.start(target, self.config.record_mic)
+            ok, err = self.gsr_recorder.start(
+                target,
+                self.config.record_mic,
+                min_seconds=self.config.record_min_seconds,
+            )
             if ok:
                 self.record_state.mark_started()
                 if manual:
@@ -1022,8 +1027,18 @@ class DbdOverlayApp:
             else:
                 self.record_state.mark_stopped(status=err)
         else:
-            self.gsr_recorder.stop(wait=False)
+            min_sec = self.config.record_min_seconds
+            short_clip = min_sec > 0 and self.record_state.current_elapsed() < min_sec
+            discarded = self.gsr_recorder.stop(
+                wait=False,
+                discard=short_clip,
+                min_seconds=min_sec,
+            )
             self.record_state.mark_stopped()
+            if discarded or short_clip:
+                badge = format_min_threshold_badge(min_sec)
+                self.audio_monitor.set_hint(badge, 8.0)
+                self.record_state.audio_hint = badge
             if manual:
                 self.audio_monitor.notify_manual_toggle(False)
         self._last_rec_second = -1
@@ -1311,7 +1326,12 @@ class DbdOverlayApp:
             "chase_stats",
         ):
             self._schedule_chase_rebuild()
-        elif field in ("record_toggle_key", "record_warn_minutes", "record_idle_remind_sec"):
+        elif field in (
+            "record_toggle_key",
+            "record_warn_minutes",
+            "record_idle_remind_sec",
+            "record_min_seconds",
+        ):
             if self.record_renderer is not None:
                 self.record_renderer.config = self.config
             self._sync_record_overlay()

@@ -7,9 +7,27 @@ set -euo pipefail
 
 FILE="${1:-}"
 TYPE="${2:-regular}"
+DISCARD_MARKER="${FILE}.discard"
+
+if [[ -n "$FILE" && -e "$DISCARD_MARKER" ]]; then
+    rm -f -- "$FILE" "$DISCARD_MARKER"
+    exit 0
+fi
 
 if [[ -z "$FILE" || ! -s "$FILE" || "$TYPE" == "screenshot" ]]; then
     exit 0
+fi
+
+MIN_SEC="${DBD_MIN_DURATION_SEC:-0}"
+if [[ "$TYPE" == "regular" && "$MIN_SEC" =~ ^[0-9]+$ ]] && (( MIN_SEC > 0 )); then
+    if command -v ffprobe >/dev/null 2>&1; then
+        DUR_RAW="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$FILE" 2>/dev/null || true)"
+        DUR_INT="${DUR_RAW%%.*}"
+        if [[ "$DUR_INT" =~ ^[0-9]+$ ]] && (( DUR_INT < MIN_SEC )); then
+            rm -f -- "$FILE" "$DISCARD_MARKER"
+            exit 0
+        fi
+    fi
 fi
 
 QUEUE_DIR="${DBD_QUEUE_DIR:-$HOME/Videos/DBD/queue}"

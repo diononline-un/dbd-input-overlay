@@ -1,4 +1,7 @@
 import array
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +12,7 @@ from dbd_overlay.recorder import (
     SteamOverlayTracker,
     count_queued_uploads,
     format_clock,
+    format_min_threshold_badge,
     rms_dbfs_s16le,
 )
 
@@ -374,6 +378,37 @@ class RecorderTests(unittest.TestCase):
                     stopped = True
             self.assertTrue(stopped)
             self.assertEqual(eng.pop_phase(), "lobby_return")
+
+    def test_short_recording_threshold_badge_and_post_save_discard(self):
+        self.assertEqual(format_min_threshold_badge(0), "")
+        self.assertEqual(format_min_threshold_badge(180), "DEL <3M")
+        self.assertEqual(format_min_threshold_badge(90), "DEL <1.5M")
+        self.assertEqual(format_min_threshold_badge(45), "DEL <45S")
+
+        st = RecordState(now=10.0)
+        self.assertEqual(st.current_elapsed(now=20.0), 0.0)
+        st.mark_started(now=50.0)
+        self.assertEqual(st.current_elapsed(now=175.0), 125.0)
+
+        if sys.platform != "win32":
+            script = Path(__file__).resolve().parent.parent / "scripts" / "dbd-post-save.sh"
+            with tempfile.TemporaryDirectory() as tmp:
+                rec_dir = Path(tmp) / "recording"
+                q_dir = Path(tmp) / "queue"
+                rec_dir.mkdir()
+                q_dir.mkdir()
+                short_mp4 = rec_dir / "DBD_2026-12-20_13-00-00.mp4"
+                short_mp4.write_bytes(b"short-video")
+                marker = rec_dir / "DBD_2026-12-20_13-00-00.mp4.discard"
+                marker.write_bytes(b"1")
+
+                env = os.environ.copy()
+                env["DBD_QUEUE_DIR"] = str(q_dir)
+                res = subprocess.run([str(script), str(short_mp4), "regular"], env=env, timeout=3.0)
+                self.assertEqual(res.returncode, 0)
+                self.assertFalse(short_mp4.exists())
+                self.assertFalse(marker.exists())
+                self.assertEqual(count_queued_uploads(q_dir), 0)
 
 
 if __name__ == "__main__":

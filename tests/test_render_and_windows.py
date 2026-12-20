@@ -3,8 +3,10 @@ import hashlib
 import json
 import socket
 import struct
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 import cairo
 
@@ -138,6 +140,14 @@ class HeadlessCairoRenderTests(unittest.TestCase):
             0,
         )
 
+    def test_on_accent_fg_enforces_dark_on_signal_ink_for_brand_blood(self):
+        # DESIGN.md §2: white on --blood (#ff334b) is 3.37:1 and forbidden; --on-signal (#0b0b0d) is 5.46:1.
+        fg_blood = render_mod._on_accent_fg((1.0, 0.200, 0.294))
+        self.assertLess(fg_blood[0], 0.1)
+        # Dark --blood-deep (#8b0a1a) gets bright #f7f7f9 ink.
+        fg_deep = render_mod._on_accent_fg((0.545, 0.039, 0.102))
+        self.assertGreater(fg_deep[0], 0.9)
+
     def test_pure_cairo_text_fallback_renders_all_five_overlays_for_windows(self):
         cfg = Config(history_header=True, show_map=True)
         prev = render_mod.FORCE_CAIRO_TEXT_FALLBACK
@@ -228,84 +238,95 @@ class WindowsPlatformAndObsTests(unittest.TestCase):
         port = srv.getsockname()[1]
         stop_srv = threading.Event()
 
-        def _server_loop():
-            srv.settimeout(0.4)
-            while not stop_srv.is_set():
-                try:
-                    conn, _ = srv.accept()
-                except TimeoutError:
-                    continue
-                except OSError:
-                    break
-                with conn:
-                    req = conn.recv(4096).decode("latin1")
-                    key_line = [ln for ln in req.splitlines() if ln.lower().startswith("sec-websocket-key:")][0]
-                    ws_key = key_line.split(":", 1)[1].strip()
-                    accept = base64.b64encode(
-                        hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-                    ).decode("ascii")
-                    conn.sendall(
-                        (
-                            "HTTP/1.1 101 Switching Protocols\r\n"
-                            "Upgrade: websocket\r\n"
-                            "Connection: Upgrade\r\n"
-                            f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
-                        ).encode("ascii")
-                    )
-                    conn.sendall(
-                        _ws_server_text_frame(
-                            {
-                                "op": 0,
-                                "d": {
-                                    "obsWebSocketVersion": "5.4.2",
-                                    "rpcVersion": 1,
-                                    "authentication": {"challenge": challenge, "salt": salt},
-                                },
-                            }
-                        )
-                    )
-                    _op, raw_ident = recv_ws_frame(conn)
-                    ident = json.loads(raw_ident.decode("utf-8"))
-                    if ident["d"].get("authentication") != expected_auth:
-                        conn.close()
+        with tempfile.TemporaryDirectory() as tmp:
+            short_clip_file = Path(tmp) / "short_match.mkv"
+            short_clip_file.write_bytes(b"short-obs-clip")
+
+            def _server_loop():
+                srv.settimeout(0.4)
+                while not stop_srv.is_set():
+                    try:
+                        conn, _ = srv.accept()
+                    except TimeoutError:
                         continue
-                    conn.sendall(_ws_server_text_frame({"op": 2, "d": {"negotiatedRpcVersion": 1}}))
-                    _op, raw_req = recv_ws_frame(conn)
-                    obs_req = json.loads(raw_req.decode("utf-8"))["d"]
-                    rtype = obs_req["requestType"]
-                    received_requests.append(rtype)
-                    resp_data = {"outputActive": False} if rtype == "GetRecordStatus" else {}
-                    conn.sendall(
-                        _ws_server_text_frame(
-                            {
-                                "op": 7,
-                                "d": {
-                                    "requestType": rtype,
-                                    "requestId": obs_req["requestId"],
-                                    "requestStatus": {"result": True, "code": 100},
-                                    "responseData": resp_data,
-                                },
-                            }
+                    except OSError:
+                        break
+                    with conn:
+                        req = conn.recv(4096).decode("latin1")
+                        key_line = [ln for ln in req.splitlines() if ln.lower().startswith("sec-websocket-key:")][0]
+                        ws_key = key_line.split(":", 1)[1].strip()
+                        accept = base64.b64encode(
+                            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+                        ).decode("ascii")
+                        conn.sendall(
+                            (
+                                "HTTP/1.1 101 Switching Protocols\r\n"
+                                "Upgrade: websocket\r\n"
+                                "Connection: Upgrade\r\n"
+                                f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                            ).encode("ascii")
                         )
-                    )
+                        conn.sendall(
+                            _ws_server_text_frame(
+                                {
+                                    "op": 0,
+                                    "d": {
+                                        "obsWebSocketVersion": "5.4.2",
+                                        "rpcVersion": 1,
+                                        "authentication": {"challenge": challenge, "salt": salt},
+                                    },
+                                }
+                            )
+                        )
+                        _op, raw_ident = recv_ws_frame(conn)
+                        ident = json.loads(raw_ident.decode("utf-8"))
+                        if ident["d"].get("authentication") != expected_auth:
+                            conn.close()
+                            continue
+                        conn.sendall(_ws_server_text_frame({"op": 2, "d": {"negotiatedRpcVersion": 1}}))
+                        _op, raw_req = recv_ws_frame(conn)
+                        obs_req = json.loads(raw_req.decode("utf-8"))["d"]
+                        rtype = obs_req["requestType"]
+                        received_requests.append(rtype)
+                        if rtype == "GetRecordStatus":
+                            resp_data = {"outputActive": False}
+                        elif rtype == "StopRecord":
+                            resp_data = {"outputPath": str(short_clip_file)}
+                        else:
+                            resp_data = {}
+                        conn.sendall(
+                            _ws_server_text_frame(
+                                {
+                                    "op": 7,
+                                    "d": {
+                                        "requestType": rtype,
+                                        "requestId": obs_req["requestId"],
+                                        "requestStatus": {"result": True, "code": 100},
+                                        "responseData": resp_data,
+                                    },
+                                }
+                            )
+                        )
 
-        t = threading.Thread(target=_server_loop, daemon=True)
-        t.start()
-        try:
-            frame = encode_ws_client_text("hello", mask_key=b"\x01\x02\x03\x04")
-            self.assertEqual(frame[0], 0x81)
+            t = threading.Thread(target=_server_loop, daemon=True)
+            t.start()
+            try:
+                frame = encode_ws_client_text("hello", mask_key=b"\x01\x02\x03\x04")
+                self.assertEqual(frame[0], 0x81)
 
-            rec = ObsRecorder(url=f"ws://127.0.0.1:{port}", password=password)
-            ok, err = rec.start()
-            self.assertTrue(ok, err)
-            self.assertTrue(rec.is_running())
-            rec.stop(wait=True)
-            self.assertFalse(rec.is_running())
-            self.assertEqual(received_requests, ["GetRecordStatus", "StartRecord", "StopRecord"])
-        finally:
-            stop_srv.set()
-            srv.close()
-            t.join(timeout=1.0)
+                rec = ObsRecorder(url=f"ws://127.0.0.1:{port}", password=password)
+                ok, err = rec.start(min_seconds=180)
+                self.assertTrue(ok, err)
+                self.assertTrue(rec.is_running())
+                discarded = rec.stop(wait=True, min_seconds=180)
+                self.assertTrue(discarded)
+                self.assertFalse(rec.is_running())
+                self.assertFalse(short_clip_file.exists())
+                self.assertEqual(received_requests, ["GetRecordStatus", "StartRecord", "StopRecord"])
+            finally:
+                stop_srv.set()
+                srv.close()
+                t.join(timeout=1.0)
 
 
 if __name__ == "__main__":

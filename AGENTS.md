@@ -25,17 +25,17 @@ Keep domain logic, rendering, and OS adapters separated along three seams:
    - Linux: `app.py`, `settings.py`, `devices.py`, `events.py`, `platform_linux.py` (GTK4 + `gtk4-layer-shell` with X11/XWayland fallback, multi-compositor monitor/focus/crop adapters for `niri`, KDE `KWin`, `Hyprland`, `Sway`, and X11, plus `GsrRecorder`).
    - Windows: `win_app.py`, `platform_windows.py`, `obs_recorder.py` (Win32 `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE` surfaces, Raw Input PS/2 scancodes for NumLock-independent Numpad, WASAPI audio peak monitor, `Windows.Media.Ocr`, `tkinter` settings, and OBS-WebSocket v5 recording).
 
-## Design system binding (Entity Tracker `DESIGN.md` v1.5)
+## Design system binding (Entity Tracker `DESIGN.md` v1.21 — Seamless Tiling Architecture)
 
-Bind every HUD card and settings control to Entity Tracker's semantic tokens:
+Bind every HUD surface, callout map, and settings control to Entity Tracker's `0 px` Seamless Tiling tokens:
 
 | Role | Token | Hex | Rule |
 |---|---|---|---|
-| Ground / Surface | `--bg` / `--panel` / `--panel-2` / `--panel-hi` | `#09090b` / `#111114` / `#18181c` / `#232328` | Luminance steps carry elevation; radius `10` on cards, `8` on controls/chips, `999` on clickable pills only |
-| Ink | `--text-bright` / `--text` / `--text-dim` | `#f7f7f9` / `#dedee3` / `#9d9da9` | Text contrast `>= 4.5:1`; `tabular-nums` on timers, clock hours, and stats |
-| Lines | `--border` / `--border-strong` | `#26262c` / `#666670` | Hairline card borders vs. `>= 3:1` control & map perimeter strokes |
+| Ground / Surface | `--bg` / `--panel` / `--panel-2` / `--panel-hi` | `#09090b` / `#111114` / `#18181c` / `#232328` | Luminance steps carry elevation; **`0 px` border-radius** across all panels, tiles, controls, switches, swatches & pins; flush `1 px` `--border` seams instead of floating cards |
+| Ink | `--text-bright` / `--text` / `--text-dim` | `#f7f7f9` / `#dedee3` / `#9d9da9` | Text contrast `>= 4.5:1`; `tabular-nums` on timers, clock hours, and stats; two-tone `ENTITY` (`#f7f7f9`) + `TRACKER` (`#ff334b`) wordmark |
+| Lines | `--border` / `--border-strong` | `#26262c` / `#666670` | Shared `1 px` space seams vs. `>= 3:1` control & map perimeter strokes; active segment marked by `2 px` `--blood` bottom bar on `#3d1018` |
 | Brand & Main | `--blood` + `--on-signal` | `#ff334b` + `#0b0b0d` | Text on `--blood` is always `#0b0b0d` (`5.46:1`), never white; Main Building border & `12` dial badge |
-| Semantic accents | `--survivor` / `--good` / `--corrected` / `--hub-learn` | `#7fb2ff` / `#4fd08a` / `#f0b243` / `#2ccfb8` | Killer Shack (`#7fb2ff`), armed/gate (`#4fd08a`), >10m warn & stairs (`#f0b243`), Map canvas item & floor tags (`#2ccfb8`) |
+| Semantic accents | `--survivor` / `--good` / `--corrected` / `--hub-learn` | `#7fb2ff` / `#4fd08a` / `#f0b243` / `#2ccfb8` | Color-coded POIs (Main `#ff334b`, Shack `#7fb2ff` + window/pallet bars, Exit Gate `#4fd08a`) carry only compact clock numbers so only smaller orientation landmarks need written text pins |
 
 ## Canonical map callout catalog (`dbd_overlay/data/maps_callouts.json`)
 

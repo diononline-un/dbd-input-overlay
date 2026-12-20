@@ -12,6 +12,7 @@ from .recorder import (
     AUTO_START_MODES,
     DEFAULT_IDLE_REMIND_SECONDS,
     DEFAULT_MIC_SOURCE,
+    DEFAULT_MIN_RECORD_SECONDS,
     DEFAULT_WARN_MINUTES,
 )
 
@@ -64,6 +65,7 @@ class Config:
     record_toggle_key: str = "F4"
     record_warn_minutes: int = DEFAULT_WARN_MINUTES
     record_idle_remind_sec: int = DEFAULT_IDLE_REMIND_SECONDS
+    record_min_seconds: int = DEFAULT_MIN_RECORD_SECONDS
     record_mic: str = DEFAULT_MIC_SOURCE
     record_auto_audio: bool = False
     record_auto_start: str = "prelobby"
@@ -194,6 +196,10 @@ def load_config(path: Path) -> Config:
         cfg.record_warn_minutes = int(_clamp(int(data["record_warn_minutes"]), 1, 60))
     if "record_idle_remind_sec" in data:
         cfg.record_idle_remind_sec = int(_clamp(int(data["record_idle_remind_sec"]), 15, 900))
+    if "record_min_seconds" in data:
+        cfg.record_min_seconds = int(_clamp(int(data["record_min_seconds"]), 0, 1800))
+    elif "record_min_minutes" in data:
+        cfg.record_min_seconds = int(_clamp(round(float(data["record_min_minutes"]) * 60.0), 0, 1800))
     if "record_mic" in data:
         mic = str(data["record_mic"]).strip()
         if mic:
@@ -295,6 +301,7 @@ def save_config(path: Path, cfg: Config) -> None:
             f"record_toggle_key = {json.dumps(cfg.record_toggle_key)}",
             f"record_warn_minutes = {cfg.record_warn_minutes}",
             f"record_idle_remind_sec = {cfg.record_idle_remind_sec}",
+            f"record_min_seconds = {cfg.record_min_seconds}",
             f"record_mic = {json.dumps(cfg.record_mic)}",
             f"record_auto_audio = {str(cfg.record_auto_audio).lower()}",
             f"record_auto_start = {json.dumps(cfg.record_auto_start)}",
