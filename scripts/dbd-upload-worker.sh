@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ENV_FILE="${HOME}/.config/dbd-input-overlay/upload.env"
+ENV_FILE="${HOME}/.config/entity-tracker-hud/upload.env"
+if [[ ! -f "$ENV_FILE" && -f "${HOME}/.config/dbd-input-overlay/upload.env" ]]; then
+    ENV_FILE="${HOME}/.config/dbd-input-overlay/upload.env"
+fi
 if [[ -f "$ENV_FILE" ]]; then
     # shellcheck disable=SC1090
     source "$ENV_FILE"

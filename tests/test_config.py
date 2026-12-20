@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dbd_overlay.config import Config, load_config, save_config
+from dbd_overlay.config import Config, load_config, resolve_default_config_path, save_config
 
 
 class ConfigTests(unittest.TestCase):
@@ -36,6 +36,22 @@ class ConfigTests(unittest.TestCase):
         cfg = load_config(Path("/nonexistent/dbd-overlay/config.toml"))
 
         self.assertEqual(cfg, Config())
+
+    def test_resolve_default_config_migrates_legacy_dir_non_destructively(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            old_dir = home / ".config" / "dbd-input-overlay"
+            old_dir.mkdir(parents=True)
+            (old_dir / "config.toml").write_text('output = "DP-1"\nmaster_scale = 1.15\n', encoding="utf-8")
+            (old_dir / "upload.env").write_text('DBD_RCLONE_REMOTE="gdrive:DBD"\n', encoding="utf-8")
+
+            resolved = resolve_default_config_path(home=home)
+            self.assertEqual(resolved, home / ".config" / "entity-tracker-hud" / "config.toml")
+            self.assertTrue(resolved.is_file())
+            self.assertTrue((old_dir / "config.toml").is_file())
+            self.assertTrue((home / ".config" / "entity-tracker-hud" / "upload.env").is_file())
+            self.assertEqual(load_config(resolved).output, "DP-1")
+            self.assertEqual(load_config(resolved).master_scale, 1.15)
 
     def test_values_are_clamped(self):
         with tempfile.TemporaryDirectory() as tmp:

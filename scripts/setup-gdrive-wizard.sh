@@ -200,7 +200,7 @@ finish() {
 
 run_wizard() {
 
-ENV_FILE="${HOME}/.config/dbd-input-overlay/upload.env"
+ENV_FILE="${HOME}/.config/entity-tracker-hud/upload.env"
 mkdir -p "$(dirname "$ENV_FILE")"
 
 TOTAL_STAGES=4

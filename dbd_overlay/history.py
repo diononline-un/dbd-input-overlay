@@ -21,6 +21,7 @@ HEADER_SAFE_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 _SECRET = None
 _SCHEMA = None
+_LEGACY_SCHEMA = None
 _PY_KEYRING = None
 try:
     import gi
@@ -30,6 +31,11 @@ try:
 
     _SECRET = _Secret
     _SCHEMA = _Secret.Schema.new(
+        "io.github.entitytracker.EntityTrackerHud",
+        _Secret.SchemaFlags.NONE,
+        {"service": _Secret.SchemaAttributeType.STRING},
+    )
+    _LEGACY_SCHEMA = _Secret.Schema.new(
         "io.github.diononline.DbdInputOverlay",
         _Secret.SchemaFlags.NONE,
         {"service": _Secret.SchemaAttributeType.STRING},
@@ -83,7 +89,8 @@ def normalize_token(raw: str) -> str:
     return value
 
 
-_KEYRING_SERVICE = "io.github.diononline.DbdInputOverlay"
+_KEYRING_SERVICE = "io.github.entitytracker.EntityTrackerHud"
+_LEGACY_KEYRING_SERVICE = "io.github.diononline.DbdInputOverlay"
 
 
 def has_keyring() -> bool:
@@ -92,19 +99,23 @@ def has_keyring() -> bool:
 
 def load_api_token() -> str:
     if _SECRET is not None and _SCHEMA is not None:
-        try:
-            stored = _SECRET.password_lookup_sync(_SCHEMA, {"service": "entity-tracker"}, None)
-            if stored:
-                return normalize_token(stored)
-        except Exception:
-            pass
+        for schema in (_SCHEMA, _LEGACY_SCHEMA):
+            if schema is None:
+                continue
+            try:
+                stored = _SECRET.password_lookup_sync(schema, {"service": "entity-tracker"}, None)
+                if stored:
+                    return normalize_token(stored)
+            except Exception:
+                pass
     elif _PY_KEYRING is not None:
-        try:
-            stored = _PY_KEYRING.get_password(_KEYRING_SERVICE, "entity-tracker")
-            if stored:
-                return normalize_token(stored)
-        except Exception:
-            pass
+        for svc in (_KEYRING_SERVICE, _LEGACY_KEYRING_SERVICE):
+            try:
+                stored = _PY_KEYRING.get_password(svc, "entity-tracker")
+                if stored:
+                    return normalize_token(stored)
+            except Exception:
+                pass
     return normalize_token(os.environ.get("ENTITY_TRACKER_TOKEN", ""))
 
 
@@ -119,7 +130,7 @@ def store_api_token(raw: str) -> bool:
                     _SCHEMA,
                     {"service": "entity-tracker"},
                     _SECRET.COLLECTION_DEFAULT,
-                    "DBD Input Overlay – Entity Tracker API Token",
+                    "Entity Tracker HUD – API Token",
                     token,
                     None,
                 )
@@ -137,17 +148,23 @@ def store_api_token(raw: str) -> bool:
 
 def clear_api_token() -> bool:
     if _SECRET is not None and _SCHEMA is not None:
-        try:
-            _SECRET.password_clear_sync(_SCHEMA, {"service": "entity-tracker"}, None)
-            return True
-        except Exception:
-            return False
+        ok = False
+        for schema in (_SCHEMA, _LEGACY_SCHEMA):
+            if schema is None:
+                continue
+            try:
+                _SECRET.password_clear_sync(schema, {"service": "entity-tracker"}, None)
+                ok = True
+            except Exception:
+                pass
+        return ok
     if _PY_KEYRING is not None:
-        try:
-            _PY_KEYRING.delete_password(_KEYRING_SERVICE, "entity-tracker")
-            return True
-        except Exception:
-            return True
+        for svc in (_KEYRING_SERVICE, _LEGACY_KEYRING_SERVICE):
+            try:
+                _PY_KEYRING.delete_password(svc, "entity-tracker")
+            except Exception:
+                pass
+        return True
     return False
 
 
@@ -256,7 +273,7 @@ def fetch_matches(
         headers={
             "Authorization": f"Bearer {clean}",
             "Accept": "application/json",
-            "User-Agent": "dbd-input-overlay/0.1",
+            "User-Agent": "entity-tracker-hud/0.6",
         },
     )
     try:

@@ -2,8 +2,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-BIN="$HOME/.local/bin/dbd-input-overlay"
-DESKTOP="$HOME/.local/share/applications/dbd-input-overlay.desktop"
+BIN="$HOME/.local/bin/entity-tracker-hud"
+LEGACY_BIN="$HOME/.local/bin/dbd-input-overlay"
+DESKTOP="$HOME/.local/share/applications/entity-tracker-hud.desktop"
+LEGACY_DESKTOP="$HOME/.local/share/applications/dbd-input-overlay.desktop"
+ICON_SVG_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+ICON_PNG_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+CFG_NEW="$HOME/.config/entity-tracker-hud"
+CFG_OLD="$HOME/.config/dbd-input-overlay"
 SYSTEMD_DIR="$HOME/.config/systemd/user"
 
 _print_distro_pkg_hint() {
@@ -35,8 +41,22 @@ chmod +x "$ROOT/scripts/dbd-post-save.sh" \
          "$ROOT/scripts/dbd-audio-inspect.py" \
          "$ROOT/scripts/setup-gdrive-wizard.sh"
 
-mkdir -p "$(dirname "$BIN")" "$(dirname "$DESKTOP")" "$SYSTEMD_DIR" \
+mkdir -p "$(dirname "$BIN")" "$(dirname "$DESKTOP")" "$ICON_SVG_DIR" "$ICON_PNG_DIR" "$CFG_NEW" "$SYSTEMD_DIR" \
          "$HOME/Videos/DBD/recording" "$HOME/Videos/DBD/queue"
+
+# Non-destructively migrate legacy ~/.config/dbd-input-overlay settings & upload.env
+if [[ -d "$CFG_OLD" ]]; then
+    for fname in config.toml upload.env; do
+        if [[ -f "$CFG_OLD/$fname" && ! -f "$CFG_NEW/$fname" ]]; then
+            cp -p "$CFG_OLD/$fname" "$CFG_NEW/$fname"
+        fi
+    done
+fi
+
+cp -f "$ROOT/dbd_overlay/data/logo.svg" "$ICON_SVG_DIR/entity-tracker-hud.svg"
+if [[ -f "$ROOT/docs/logo.png" ]]; then
+    cp -f "$ROOT/docs/logo.png" "$ICON_PNG_DIR/entity-tracker-hud.png"
+fi
 
 cat > "$BIN" <<EOF
 #!/usr/bin/env bash
@@ -44,19 +64,28 @@ exec "$ROOT/run.sh" "\$@"
 EOF
 chmod +x "$BIN"
 
+# Keep legacy CLI alias working seamlessly
+cat > "$LEGACY_BIN" <<EOF
+#!/usr/bin/env bash
+exec "$ROOT/run.sh" "\$@"
+EOF
+chmod +x "$LEGACY_BIN"
+
+rm -f "$LEGACY_DESKTOP"
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
-Name=DBD Input Overlay
-Comment=Transparentes Input-Overlay für Dead by Daylight
+Name=Entity Tracker HUD
+Comment=Click-through Dead by Daylight HUD, Callout Maps, Chase Timer & Auto-Recorder
 Exec=$BIN
-Icon=input-keyboard
+Icon=entity-tracker-hud
+StartupWMClass=io.github.entitytracker.EntityTrackerHud
 Terminal=false
-Categories=Utility;
+Categories=Game;Utility;
 Actions=Stop;
 
 [Desktop Action Stop]
-Name=Overlay beenden
+Name=Entity Tracker HUD beenden
 Exec=pkill -f dbd_overlay
 EOF
 
@@ -100,9 +129,10 @@ systemctl --user daemon-reload >/dev/null 2>&1 || true
 systemctl --user enable --now dbd-drive-upload.path dbd-drive-upload.timer >/dev/null 2>&1 || true
 
 echo "Installiert:"
-echo "  $BIN"
+echo "  $BIN (Alias: $LEGACY_BIN)"
 echo "  $DESKTOP"
+echo "  $ICON_SVG_DIR/entity-tracker-hud.svg"
 echo "  $SYSTEMD_DIR/dbd-drive-upload.{service,path,timer}"
 echo
-echo "Start über Anwendungsmenü oder: dbd-input-overlay"
+echo "Start über Anwendungsmenü ('Entity Tracker HUD') oder: entity-tracker-hud"
 echo "Einmaliges Google-Drive-Setup:  $ROOT/scripts/setup-gdrive-wizard.sh"

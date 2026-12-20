@@ -1,3 +1,3 @@
-"""Entity Tracker desktop overlays for Dead by Daylight on Linux & Windows 10/11."""
+"""Entity Tracker HUD — click-through desktop overlays for Dead by Daylight on Linux & Windows 10/11."""
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"

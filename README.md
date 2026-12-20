@@ -1,7 +1,7 @@
-# Entity Tracker Desktop Overlays (`dbd-input-overlay`)
+# <img src="docs/logo.svg" width="32" height="32" align="top" alt="Entity Tracker HUD Sigil" /> Entity Tracker HUD (`entity-tracker-hud`)
 
-[![Latest Release](https://img.shields.io/github/v/release/diononline-un/dbd-input-overlay?label=release&color=ff334b)](https://github.com/diononline-un/dbd-input-overlay/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%2010%2F11-18181c)](https://github.com/diononline-un/dbd-input-overlay/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/diononline-un/entity-tracker-hud?label=release&color=ff334b)](https://github.com/diononline-un/entity-tracker-hud/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%2010%2F11-18181c)](https://github.com/diononline-un/entity-tracker-hud/releases/latest)
 [![Python](https://img.shields.io/badge/python-3.11%2B-18181c)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-232328)](LICENSE)
 
@@ -17,8 +17,8 @@ Every widget renders onto an independent click-through overlay surface (`gtk4-la
 
 ### Windows 10 / 11
 
-1. Download **[`dbd-input-overlay-windows-x64.zip`](https://github.com/diononline-un/dbd-input-overlay/releases/latest/download/dbd-input-overlay-windows-x64.zip)** (or standalone `.exe` when built via CI) from [GitHub Releases](https://github.com/diononline-un/dbd-input-overlay/releases/latest) ([`SHA256SUMS.txt`](https://github.com/diononline-un/dbd-input-overlay/releases/latest/download/SHA256SUMS.txt)).
-2. Extract the archive, keep Dead by Daylight in **Borderless Windowed** mode (DBD's default), and double-click `scripts\run-windows.bat` (auto-installs isolated dependencies on first launch and runs windowless via `pythonw`).
+1. Download **[`entity-tracker-hud-windows-x64.zip`](https://github.com/diononline-un/entity-tracker-hud/releases/latest/download/entity-tracker-hud-windows-x64.zip)** (or standalone `.exe` when built via CI) from [GitHub Releases](https://github.com/diononline-un/entity-tracker-hud/releases/latest) ([`SHA256SUMS.txt`](https://github.com/diononline-un/entity-tracker-hud/releases/latest/download/SHA256SUMS.txt)).
+2. Extract the archive, keep Dead by Daylight in **Borderless Windowed** mode (DBD's default), and double-click `run-windows.bat` (auto-installs isolated dependencies on first launch and runs windowless via `pythonw`).
 3. Optional: enable **OBS WebSocket v5** (`Tools → WebSocket Server Settings`, port `4455`) if you want automatic audio-triggered trial recording on Windows.
 
 ### Linux (Arch / CachyOS / Ubuntu / Debian / Fedora / SteamOS)
@@ -34,16 +34,16 @@ sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 libgtk4-layer
 sudo dnf install -y gtk4 gtk4-layer-shell python3-gobject python3-cairo python3-evdev grim tesseract tesseract-langpack-eng
 ```
 
-Install the desktop launcher and CLI entrypoint (`~/.local/bin/dbd-input-overlay`):
+Install the desktop launcher, icon, and CLI entrypoint (`~/.local/bin/entity-tracker-hud`):
 
 ```bash
-git clone https://github.com/diononline-un/dbd-input-overlay.git
-cd dbd-input-overlay
+git clone https://github.com/diononline-un/entity-tracker-hud.git
+cd entity-tracker-hud
 ./install.sh
-dbd-input-overlay
+entity-tracker-hud
 ```
 
-> **Linux input device access:** Active `systemd-logind` seats usually grant `/dev/input/event*` ACLs automatically. If `dbd-input-overlay --list-devices` finds no readable keyboard/mouse, add your user to the `input` group (`sudo usermod -aG input "$USER"`) and re-login.
+> **Linux input device access:** Active `systemd-logind` seats usually grant `/dev/input/event*` ACLs automatically. If `entity-tracker-hud --list-devices` finds no readable keyboard/mouse, add your user to the `input` group (`sudo usermod -aG input "$USER"`) and re-login.
 
 ---
 
@@ -103,7 +103,7 @@ Domain logic, vector layout geometry, and Cairo rendering are shared across plat
 
 ## Anti-Cheat & Security Posture
 
-Dead by Daylight runs under **Easy Anti-Cheat (EAC)**. `dbd-input-overlay` is engineered strictly as an external passive desktop utility:
+Dead by Daylight runs under **Easy Anti-Cheat (EAC)**. `entity-tracker-hud` is engineered strictly as an external passive desktop utility:
 
 - **No process or memory access:** Does not open handles to `DeadByDaylight`, read process memory, inject DLLs, hook DXGI/Vulkan swapchains, or attempt to decrypt DBD's encrypted `DeadByDaylight.log`.
 - **No synthetic input or device grabs:** Reads input events passively without `EVIOCGRAB` or low-level global hook chains (`WH_KEYBOARD_LL`).

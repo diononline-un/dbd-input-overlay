@@ -78,7 +78,7 @@ def default_dbd_video_dir() -> Path:
 
 
 def default_state_dir() -> Path:
-    return Path.home() / ".local" / "state" / "dbd-input-overlay"
+    return Path.home() / ".local" / "state" / "entity-tracker-hud"
 
 
 def count_queued_uploads(queue_dir: Path) -> int:

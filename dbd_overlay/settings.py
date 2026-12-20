@@ -128,19 +128,10 @@ def _draw_et_overlays_mark(
 def _draw_et_brand_diamond(
     _area: Gtk.DrawingArea, cr: cairo.Context, width: int, height: int
 ) -> None:
-    """Draw Entity Tracker's 45-degree rotated .brand-mark diamond in --blood."""
-    cx, cy = width / 2.0, height / 2.0
-    r = min(width, height) * 0.36
-    cr.save()
-    cr.new_path()
-    cr.move_to(cx, cy - r)
-    cr.line_to(cx + r, cy)
-    cr.line_to(cx, cy + r)
-    cr.line_to(cx - r, cy)
-    cr.close_path()
-    cr.set_source_rgba(1.000, 0.200, 0.294, 1.0)
-    cr.fill()
-    cr.restore()
+    """Draw the Entity Tracker HUD Clairvoyance-Hexagon vector sigil."""
+    from .render import draw_hud_sigil
+
+    draw_hud_sigil(cr, width / 2.0, height / 2.0, min(width, height) * 0.96)
 
 
 class SettingsWindow:
@@ -195,7 +186,7 @@ class SettingsWindow:
 
         self.window = Gtk.Window(application=app)
         self.window.add_css_class("et-window")
-        self.window.set_title("Entity Tracker · Overlays")
+        self.window.set_title("Entity Tracker HUD")
         self.window.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
         self.window.set_resizable(False)
         self.window.set_decorated(False)
@@ -278,6 +269,11 @@ class SettingsWindow:
             "}"
             ".et-brand-accent {"
             " font-size: 13px; font-weight: 700; letter-spacing: 2px; color: #ff334b;"
+            "}"
+            ".et-brand-hud {"
+            " font-size: 10px; font-weight: 700; letter-spacing: 1.5px; color: #f7f7f9;"
+            " background-color: #18181c; border: 1px solid #666670; border-radius: 0px;"
+            " padding: 1px 6px;"
             "}"
             ".et-dock-bar {"
             " background-color: #111114;"
@@ -530,8 +526,8 @@ class SettingsWindow:
 
         brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         diamond = Gtk.DrawingArea()
-        diamond.set_content_width(14)
-        diamond.set_content_height(14)
+        diamond.set_content_width(22)
+        diamond.set_content_height(22)
         diamond.set_valign(Gtk.Align.CENTER)
         diamond.set_draw_func(_draw_et_brand_diamond)
         brand_box.append(diamond)
@@ -543,6 +539,11 @@ class SettingsWindow:
         brand_acc = Gtk.Label(label="TRACKER", xalign=0)
         brand_acc.add_css_class("et-brand-accent")
         brand_box.append(brand_acc)
+
+        brand_hud = Gtk.Label(label="HUD", xalign=0)
+        brand_hud.add_css_class("et-brand-hud")
+        brand_hud.set_valign(Gtk.Align.CENTER)
+        brand_box.append(brand_hud)
         brand_box.set_hexpand(True)
         topbar.append(brand_box)
 
@@ -1530,7 +1531,7 @@ class SettingsWindow:
                 self.window.set_default_size(WINDOW_WIDTH, win_h)
             return
         Gtk4LayerShell.init_for_window(self.window)
-        Gtk4LayerShell.set_namespace(self.window, "dbd-input-overlay-settings")
+        Gtk4LayerShell.set_namespace(self.window, "entity-tracker-hud-settings")
         Gtk4LayerShell.set_layer(self.window, Gtk4LayerShell.Layer.OVERLAY)
         Gtk4LayerShell.set_anchor(self.window, Gtk4LayerShell.Edge.TOP, True)
         Gtk4LayerShell.set_anchor(self.window, Gtk4LayerShell.Edge.LEFT, True)

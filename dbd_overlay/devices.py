@@ -177,7 +177,7 @@ class InputReader(threading.Thread):
         try:
             selection, _ = discover_devices(self.keyboard_hint, self.mouse_hint)
         except OSError as exc:
-            print(f"dbd-input-overlay: cannot read input devices: {exc}", flush=True)
+            print(f"entity-tracker-hud: cannot read input devices: {exc}", flush=True)
             self._known_paths = set()
             return
 
@@ -194,7 +194,7 @@ class InputReader(threading.Thread):
 
         if not selection.keyboards and selection.pointer is None and not self._warned_no_devices:
             print(
-                "dbd-input-overlay: no readable keyboard or mouse found. "
+                "entity-tracker-hud: no readable keyboard or mouse found. "
                 "Check that you are in the input group or that the device ACL is set.",
                 flush=True,
             )

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +17,38 @@ from .recorder import (
     DEFAULT_MIN_RECORD_SECONDS,
     DEFAULT_WARN_MINUTES,
 )
+
+
+def resolve_default_config_path(
+    *,
+    win32: bool = False,
+    home: Path | None = None,
+    appdata: str | None = None,
+) -> Path:
+    """Return canonical Entity Tracker HUD config.toml, migrating legacy dbd-input-overlay non-destructively."""
+    base_home = home if home is not None else Path.home()
+    win_appdata = appdata if appdata is not None else os.environ.get("APPDATA", "")
+    if win32 and win_appdata:
+        root = Path(win_appdata)
+    else:
+        root = base_home / ".config"
+
+    new_dir = root / "entity-tracker-hud"
+    old_dir = root / "dbd-input-overlay"
+    new_cfg = new_dir / "config.toml"
+    old_cfg = old_dir / "config.toml"
+
+    if not new_cfg.exists() and old_cfg.is_file():
+        try:
+            new_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(old_cfg, new_cfg)
+            old_env = old_dir / "upload.env"
+            new_env = new_dir / "upload.env"
+            if not new_env.exists() and old_env.is_file():
+                shutil.copy2(old_env, new_env)
+        except OSError:
+            return old_cfg
+    return new_cfg
 
 
 @dataclass

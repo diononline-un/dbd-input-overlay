@@ -1,4 +1,4 @@
-# AGENTS.md — Entity Tracker Desktop Overlays (`dbd-input-overlay`)
+# AGENTS.md — Entity Tracker HUD (`entity-tracker-hud`)
 
 Operational reference for coding agents working in this repository.
 

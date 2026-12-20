@@ -1069,6 +1069,116 @@ def _draw_diamond(cr: cairo.Context, cx: float, cy: float, r: float, color: RGBA
     cr.fill()
 
 
+def draw_hud_sigil(
+    cr: cairo.Context,
+    cx: float,
+    cy: float,
+    size: float,
+    *,
+    with_chassis: bool = False,
+) -> None:
+    """Draw the Entity Tracker HUD sigil (ET Hexagon x tactical Clairvoyance eye + --blood iris)."""
+    cr.save()
+    s = size / 64.0
+    cr.translate(cx - size / 2.0, cy - size / 2.0)
+    cr.scale(s, s)
+    cr.set_line_join(cairo.LINE_JOIN_MITER)
+    cr.set_line_cap(cairo.LINE_CAP_BUTT)
+
+    if with_chassis:
+        cr.rectangle(0.5, 0.5, 63.0, 63.0)
+        cr.set_source_rgba(*_ET_BG, 1.0)
+        cr.fill_preserve()
+        cr.set_source_rgba(*_ET_BORDER, 1.0)
+        cr.set_line_width(1.2)
+        cr.stroke()
+        cr.rectangle(3.0, 3.0, 58.0, 58.0)
+        cr.set_source_rgba(*_ET_PANEL, 1.0)
+        cr.fill()
+
+    hex_pts = (
+        (32.0, 7.0),
+        (53.65, 19.5),
+        (53.65, 44.5),
+        (32.0, 57.0),
+        (10.35, 44.5),
+        (10.35, 19.5),
+    )
+    cr.new_path()
+    for idx, (px, py) in enumerate(hex_pts):
+        if idx == 0:
+            cr.move_to(px, py)
+        else:
+            cr.line_to(px, py)
+    cr.close_path()
+    cr.set_source_rgba(*_ET_BG, 0.96)
+    cr.fill_preserve()
+    cr.set_source_rgba(*_ET_BORDER_STR, 0.95)
+    cr.set_line_width(2.4 if size < 20.0 else 2.1)
+    cr.stroke()
+
+    cr.set_source_rgba(*_ET_BLOOD, 1.0)
+    cr.set_line_width(2.8 if size < 20.0 else 2.5)
+    cr.move_to(32.0, 4.0)
+    cr.line_to(32.0, 12.2)
+    cr.stroke()
+
+    cr.set_source_rgba(*_ET_DIM, 0.92)
+    cr.set_line_width(2.0)
+    for x0, y0, x1, y1 in (
+        (50.8, 32.0, 56.8, 32.0),
+        (32.0, 52.0, 32.0, 59.8),
+        (7.2, 32.0, 13.2, 32.0),
+    ):
+        cr.move_to(x0, y0)
+        cr.line_to(x1, y1)
+        cr.stroke()
+
+    eye_pts = (
+        (13.5, 32.0),
+        (24.0, 22.5),
+        (32.0, 20.5),
+        (40.0, 22.5),
+        (50.5, 32.0),
+        (40.0, 41.5),
+        (32.0, 43.5),
+        (24.0, 41.5),
+    )
+    cr.new_path()
+    for idx, (px, py) in enumerate(eye_pts):
+        if idx == 0:
+            cr.move_to(px, py)
+        else:
+            cr.line_to(px, py)
+    cr.close_path()
+    cr.set_source_rgba(*_ET_PANEL_2, 1.0)
+    cr.fill_preserve()
+    cr.set_source_rgba(*_ET_BRIGHT, 0.98)
+    cr.set_line_width(3.0 if size < 20.0 else 2.3)
+    cr.stroke()
+
+    for poly, col in (
+        (((32.0, 22.6), (40.4, 32.0), (32.0, 41.4), (23.6, 32.0)), (*_ET_BLOOD, 1.0)),
+        (((32.0, 25.0), (34.4, 32.0), (32.0, 39.0), (29.6, 32.0)), (*_ET_BG, 1.0)),
+    ):
+        cr.new_path()
+        for idx, (px, py) in enumerate(poly):
+            if idx == 0:
+                cr.move_to(px, py)
+            else:
+                cr.line_to(px, py)
+        cr.close_path()
+        cr.set_source_rgba(*col)
+        cr.fill()
+
+    if size >= 18.0:
+        cr.rectangle(31.1, 29.5, 1.8, 1.8)
+        cr.set_source_rgba(*_ET_BRIGHT, 0.98)
+        cr.fill()
+
+    cr.restore()
+
+
 def _role_rgb(role: str) -> tuple[float, float, float]:
     if role == "main":
         return _ET_BLOOD
@@ -1140,12 +1250,12 @@ class MapCalloutRenderer:
         cr.set_source_rgba(*_ET_LEARN, 0.95)
         cr.fill()
 
-        _draw_diamond(cr, rect.x + 11.5, rect.y + rect.h / 2.0, 3.5, (*_ET_BLOOD, 0.98))
+        draw_hud_sigil(cr, rect.x + 11.5, rect.y + rect.h / 2.0, 14.5)
         label = f"CALLOUTS · Waiting · {self.config.map_picker_key}"
         _draw_layout_text(
             cr,
             label,
-            rect.x + 20.5,
+            rect.x + 22.0,
             rect.y + rect.h / 2.0 + 0.2,
             8.1,
             (*_ET_TEXT, 0.92),
@@ -1240,13 +1350,13 @@ class MapCalloutRenderer:
                 (*_ET_TEXT, 0.95),
             )
 
-        _draw_diamond(cr, rect.x + 4.5, top_cy, 3.8, (*_ET_BLOOD, 1.0))
+        draw_hud_sigil(cr, rect.x + 6.0, top_cy, 13.5)
         title_text = variant.title or map_def.name
-        max_title_w = max(40.0, right_cursor - (rect.x + 13.0))
+        max_title_w = max(40.0, right_cursor - (rect.x + 16.0))
         _draw_layout_text(
             cr,
             title_text,
-            rect.x + 12.5,
+            rect.x + 15.5,
             top_cy + 0.1,
             9.6,
             (*_ET_BRIGHT, 0.98),

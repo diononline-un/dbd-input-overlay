@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256" fill="none">
+  <!-- Sharp 0px Obsidian Chassis (DESIGN.md v1.21) -->
+  <rect x="0.5" y="0.5" width="63" height="63" fill="#09090b" stroke="#26262c" stroke-width="1"/>
+  <rect x="3" y="3" width="58" height="58" fill="#111114" stroke="#18181c" stroke-width="1"/>
+
+  <!-- Entity Tracker Hexagon Containment Ring -->
+  <polygon
+    points="32,7 53.65,19.5 53.65,44.5 32,57 10.35,44.5 10.35,19.5"
+    fill="#09090b"
+    stroke="#666670"
+    stroke-width="2"
+    stroke-linejoin="miter"
+  />
+
+  <!-- Comp-Clock Cardinal Ticks (12 in --blood, 3/6/9 in --text-dim) -->
+  <line x1="32" y1="4.5" x2="32" y2="11.5" stroke="#ff334b" stroke-width="2.4"/>
+  <line x1="51" y1="32" x2="56.5" y2="32" stroke="#9d9da9" stroke-width="1.8"/>
+  <line x1="32" y1="52.5" x2="32" y2="59.5" stroke="#9d9da9" stroke-width="1.8"/>
+  <line x1="7.5" y1="32" x2="13" y2="32" stroke="#9d9da9" stroke-width="1.8"/>
+
+  <!-- Subtle Aura Sight Rays (Clairvoyance telemetry) -->
+  <line x1="22" y1="18.5" x2="24.5" y2="22" stroke="#ff334b" stroke-width="1.5" opacity="0.75"/>
+  <line x1="42" y1="18.5" x2="39.5" y2="22" stroke="#ff334b" stroke-width="1.5" opacity="0.75"/>
+  <line x1="22" y1="45.5" x2="24.5" y2="42" stroke="#666670" stroke-width="1.3" opacity="0.65"/>
+  <line x1="42" y1="45.5" x2="39.5" y2="42" stroke="#666670" stroke-width="1.3" opacity="0.65"/>
+
+  <!-- Clairvoyance Tactical Angular Eye Contour -->
+  <path
+    d="M 13.5 32 L 24 22.5 L 32 20.5 L 40 22.5 L 50.5 32 L 40 41.5 L 32 43.5 L 24 41.5 Z"
+    fill="#18181c"
+    stroke="#f7f7f9"
+    stroke-width="2.2"
+    stroke-linejoin="miter"
+  />
+
+  <!-- Blood-Red Diamond Iris + Vertical Entity Slit Pupil -->
+  <polygon
+    points="32,22.8 40.2,32 32,41.2 23.8,32"
+    fill="#ff334b"
+  />
+  <polygon
+    points="32,25.2 34.3,32 32,38.8 29.7,32"
+    fill="#09090b"
+  />
+  <rect x="31.1" y="29.5" width="1.8" height="1.8" fill="#f7f7f9"/>
+</svg>

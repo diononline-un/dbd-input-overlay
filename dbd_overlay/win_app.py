@@ -14,7 +14,7 @@ import cairo
 from . import __version__
 from .chase import ChaseState, F_KEYS
 from .colors import parse_hex_color
-from .config import Config, load_config, save_config
+from .config import Config, load_config, resolve_default_config_path, save_config
 from .demo import DemoSource
 from .history import (
     HistoryPoller,
@@ -65,16 +65,13 @@ from .state import OverlayState
 
 
 def default_win_config_path() -> Path:
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        return Path(appdata) / "dbd-input-overlay" / "config.toml"
-    return Path.home() / ".config" / "dbd-input-overlay" / "config.toml"
+    return resolve_default_config_path(win32=True)
 
 
 def build_win_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="dbd-input-overlay",
-        description="Entity Tracker desktop overlays for Dead by Daylight on Windows 10/11.",
+        prog="entity-tracker-hud",
+        description="Entity Tracker HUD — click-through desktop overlays for Dead by Daylight on Windows 10/11.",
     )
     parser.add_argument("--config", type=Path, default=default_win_config_path())
     parser.add_argument("--output", help="Display name, for example DISPLAY1 or DISPLAY2")
@@ -520,7 +517,13 @@ class WinDbdOverlayApp:
 
         self._root = tk.Tk()
         self._root.withdraw()
-        self._root.title("Entity Tracker · Overlays")
+        self._root.title("Entity Tracker HUD")
+        ico_path = Path(__file__).resolve().parent / "data" / "icon.ico"
+        if ico_path.is_file():
+            try:
+                self._root.iconbitmap(default=str(ico_path))
+            except Exception:
+                pass
 
         for key in ("input", "history", "chase", "record", "map"):
             self._surfaces[key] = LayeredOverlaySurface(f"dbd-overlay-{key}")
@@ -855,7 +858,7 @@ class WinDbdOverlayApp:
             return
 
         win = tk.Toplevel(self._root)
-        win.title("Entity Tracker · Desktop Overlays")
+        win.title("Entity Tracker HUD")
         win.configure(bg="#09090b")
         win.geometry("540x680")
         self._settings_win = win
@@ -868,10 +871,10 @@ class WinDbdOverlayApp:
 
         topbar = tk.Frame(win, bg="#0a0a0c", padx=16, pady=10, highlightbackground="#26262c", highlightthickness=1)
         topbar.pack(fill="x")
-        tk.Label(topbar, text="◆", bg="#0a0a0c", fg="#ff334b", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(0, 6))
+        tk.Label(topbar, text="◈", bg="#0a0a0c", fg="#ff334b", font=("Segoe UI", 12, "bold")).pack(side="left", padx=(0, 6))
         tk.Label(topbar, text="ENTITY", bg="#0a0a0c", fg="#f7f7f9", font=("Segoe UI", 11, "bold")).pack(side="left")
-        tk.Label(topbar, text="TRACKER", bg="#0a0a0c", fg="#ff334b", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(4, 10))
-        tk.Label(topbar, text="DESKTOP OVERLAYS", bg="#0a0a0c", fg="#9d9da9", font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(topbar, text="TRACKER", bg="#0a0a0c", fg="#ff334b", font=("Segoe UI", 11, "bold")).pack(side="left", padx=(4, 8))
+        tk.Label(topbar, text=" HUD ", bg="#18181c", fg="#f7f7f9", font=("Segoe UI", 9, "bold"), highlightbackground="#666670", highlightthickness=1).pack(side="left")
 
         card = tk.Frame(win, bg="#111114", padx=16, pady=12, highlightbackground="#26262c", highlightthickness=1)
         card.pack(fill="both", expand=True, padx=0, pady=0)
@@ -1074,7 +1077,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
     except ValueError as exc:
-        print(f"dbd-input-overlay: {exc}", file=sys.stderr)
+        print(f"entity-tracker-hud: {exc}", file=sys.stderr)
         return 2
 
     if args.output is not None:

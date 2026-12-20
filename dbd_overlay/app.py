@@ -37,7 +37,7 @@ except (ValueError, ImportError) as exc:
 from . import __version__  # noqa: E402
 from .chase import ChaseState  # noqa: E402
 from .colors import parse_hex_color  # noqa: E402
-from .config import Config, load_config, save_config  # noqa: E402
+from .config import Config, load_config, resolve_default_config_path, save_config  # noqa: E402
 from .demo import DemoSource  # noqa: E402
 from .devices import InputReader, discover_devices  # noqa: E402
 from .history import (  # noqa: E402
@@ -84,13 +84,13 @@ from .render import (  # noqa: E402
 from .settings import SettingsWindow  # noqa: E402
 from .state import OverlayState  # noqa: E402
 
-DEFAULT_CONFIG = Path.home() / ".config" / "dbd-input-overlay" / "config.toml"
+DEFAULT_CONFIG = resolve_default_config_path()
 CLOSE_PADDING = 4.0
 
 
 def _debug(message: str) -> None:
     if os.environ.get("DBD_OVERLAY_DEBUG"):
-        print(f"dbd-input-overlay: {message}", file=sys.stderr, flush=True)
+        print(f"entity-tracker-hud: {message}", file=sys.stderr, flush=True)
 
 
 def _active_output_name() -> str:
@@ -170,7 +170,7 @@ class DbdOverlayApp:
         self._save_source = 0
         self._hover_close = False
         self._css_installed = False
-        self._app = Gtk.Application(application_id="io.github.diononline.DbdInputOverlay")
+        self._app = Gtk.Application(application_id="io.github.entitytracker.EntityTrackerHud")
         self._app.connect("activate", self._on_activate)
         self._app.connect("shutdown", self._on_shutdown)
 
@@ -185,7 +185,7 @@ class DbdOverlayApp:
         _debug("activate")
         display = Gdk.Display.get_default()
         if display is None:
-            print("dbd-input-overlay: no Wayland display", file=sys.stderr)
+            print("entity-tracker-hud: no display available", file=sys.stderr)
             app.quit()
             return
 
@@ -274,7 +274,7 @@ class DbdOverlayApp:
 
         window = Gtk.Window(application=app)
         window.add_css_class("dbd-overlay")
-        window.set_title("dbd-input-overlay")
+        window.set_title("entity-tracker-hud")
         window.set_decorated(False)
         window.set_resizable(False)
         window.set_can_focus(False)
@@ -289,7 +289,7 @@ class DbdOverlayApp:
         monitor = self._resolve_monitor(display, self.config.output)
         x, y = self._place_overlay_window(
             window,
-            "dbd-input-overlay",
+            "entity-tracker-hud",
             monitor,
             self.config.anchor,
             window_width,
@@ -352,7 +352,7 @@ class DbdOverlayApp:
         else:
             if warn_missing and self.config.output:
                 print(
-                    f"dbd-input-overlay: monitor {self.config.output!r} not found, using default",
+                    f"entity-tracker-hud: monitor {self.config.output!r} not found, using default",
                     file=sys.stderr,
                 )
             x = y = margin
@@ -467,7 +467,7 @@ class DbdOverlayApp:
 
         window = Gtk.Window(application=app)
         window.add_css_class("dbd-overlay")
-        window.set_title("dbd-input-overlay-history")
+        window.set_title("entity-tracker-hud-history")
         window.set_decorated(False)
         window.set_resizable(False)
         window.set_can_focus(False)
@@ -482,7 +482,7 @@ class DbdOverlayApp:
         monitor = self._resolve_monitor(display, self.config.output)
         self._place_overlay_window(
             window,
-            "dbd-input-overlay-history",
+            "entity-tracker-hud-history",
             monitor,
             self.config.history_anchor,
             window_width,
@@ -583,7 +583,7 @@ class DbdOverlayApp:
 
         window = Gtk.Window(application=app)
         window.add_css_class("dbd-overlay")
-        window.set_title("dbd-input-overlay-chase")
+        window.set_title("entity-tracker-hud-chase")
         window.set_decorated(False)
         window.set_resizable(False)
         window.set_can_focus(False)
@@ -598,7 +598,7 @@ class DbdOverlayApp:
         monitor = self._resolve_monitor(display, self.config.output)
         self._place_overlay_window(
             window,
-            "dbd-input-overlay-chase",
+            "entity-tracker-hud-chase",
             monitor,
             self.config.chase_anchor,
             window_width,
@@ -704,7 +704,7 @@ class DbdOverlayApp:
 
         window = Gtk.Window(application=app)
         window.add_css_class("dbd-overlay")
-        window.set_title("dbd-input-overlay-record")
+        window.set_title("entity-tracker-hud-record")
         window.set_decorated(False)
         window.set_resizable(False)
         window.set_can_focus(False)
@@ -719,7 +719,7 @@ class DbdOverlayApp:
         monitor = self._resolve_monitor(display, self.config.output)
         self._place_overlay_window(
             window,
-            "dbd-input-overlay-record",
+            "entity-tracker-hud-record",
             monitor,
             self.config.record_anchor,
             window_width,
@@ -821,7 +821,7 @@ class DbdOverlayApp:
 
         window = Gtk.Window(application=app)
         window.add_css_class("dbd-overlay")
-        window.set_title("dbd-input-overlay-map")
+        window.set_title("entity-tracker-hud-map")
         window.set_decorated(False)
         window.set_resizable(False)
         window.set_can_focus(False)
@@ -836,7 +836,7 @@ class DbdOverlayApp:
         monitor = self._resolve_monitor(display, self.config.output)
         self._place_overlay_window(
             window,
-            "dbd-input-overlay-map",
+            "entity-tracker-hud-map",
             monitor,
             self.config.map_anchor,
             window_width,
@@ -1415,7 +1415,7 @@ class DbdOverlayApp:
             save_config(self.config_path, self.config)
             _debug(f"saved config to {self.config_path}")
         except OSError as exc:
-            print(f"dbd-input-overlay: config could not be saved: {exc}", file=sys.stderr)
+            print(f"entity-tracker-hud: config could not be saved: {exc}", file=sys.stderr)
         return GLib.SOURCE_REMOVE
 
     def _resolve_monitor(self, display: Gdk.Display, name: str) -> Gdk.Monitor | None:
@@ -1676,8 +1676,8 @@ def list_devices() -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="dbd-input-overlay",
-        description="Small transparent input overlay for Dead by Daylight on KDE Wayland.",
+        prog="entity-tracker-hud",
+        description="Entity Tracker HUD — click-through desktop overlays for Dead by Daylight.",
     )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--output", help="Monitor connector, for example DP-1 or DP-2")
@@ -1724,7 +1724,7 @@ def main(argv: list[str] | None = None) -> int:
             and not os.environ.get("_DBD_X11_FALLBACK")
         ):
             print(
-                "dbd-input-overlay: Wayland layer-shell unavailable on this compositor; "
+                "entity-tracker-hud: Wayland layer-shell unavailable on this compositor; "
                 "falling back to XWayland (GDK_BACKEND=x11).",
                 file=sys.stderr,
             )
@@ -1734,7 +1734,7 @@ def main(argv: list[str] | None = None) -> int:
             argv_exec = [sys.executable, "-m", "dbd_overlay", *(argv if argv is not None else sys.argv[1:])]
             os.execvpe(sys.executable, argv_exec, env)
         print(
-            "dbd-input-overlay: running in standard undecorated GTK4 fallback mode "
+            "entity-tracker-hud: running in standard undecorated GTK4 fallback mode "
             "(gtk4-layer-shell inactive).",
             file=sys.stderr,
         )
@@ -1742,7 +1742,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
     except ValueError as exc:
-        print(f"dbd-input-overlay: {exc}", file=sys.stderr)
+        print(f"entity-tracker-hud: {exc}", file=sys.stderr)
         return 2
 
     if args.output is not None:

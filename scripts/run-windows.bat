@@ -12,7 +12,7 @@ if %errorlevel% neq 0 (
 )
 
 if not exist ".venv\Scripts\pythonw.exe" (
-    echo Setting up Entity Tracker Desktop Overlays virtual environment...
+    echo Setting up Entity Tracker HUD virtual environment...
     py -3 -m venv .venv
     ".venv\Scripts\python.exe" -m pip install --upgrade pip
     ".venv\Scripts\python.exe" -m pip install ".[windows]"
