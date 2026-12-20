@@ -92,7 +92,7 @@ Domain logic, vector layout geometry, and Cairo rendering are shared across plat
 
 | Subsystem | Shared Core (`dbd_overlay/`) | Linux Adapter | Windows 10/11 Adapter |
 |---|---|---|---|
-| **Vector Rendering** | `render.py` + `layout.py` (`pycairo` + Entity Tracker v1.5 tokens) | `Gtk.DrawingArea` + `PangoCairo` | `cairo.ImageSurface` → Win32 `UpdateLayeredWindow` |
+| **Vector Rendering** | `render.py` + `layout.py` (`pycairo` + Entity Tracker v1.21 tokens) | `Gtk.DrawingArea` + `PangoCairo` | `cairo.ImageSurface` → Win32 `UpdateLayeredWindow` |
 | **Window Surface** | `position.py` (9 anchors + normalized `0..1` canvas ratios) | `gtk4-layer-shell` (`OVERLAY`, empty `cairo.Region`) + X11 fallback | `WS_EX_LAYERED \| WS_EX_TRANSPARENT \| WS_EX_TOPMOST \| WS_EX_NOACTIVATE` |
 | **Global Input** | `state.py`, `chase.py`, `map_callout.py` | `/dev/input/event*` (`evdev`, no grab) | Win32 Raw Input `WM_INPUT` (`RIDEV_INPUTSINK`, no `WH_KEYBOARD_LL` hook) |
 | **Audio Silence Gate** | `AutoRecordEngine` (`< -62 dBFS` / `> -55 dBFS` state machine) | PipeWire `parec --monitor-stream` | WASAPI `IAudioMeterInformation::GetPeakValue` (`pycaw`) |
